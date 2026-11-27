@@ -13,6 +13,7 @@ import time
 import uuid
 
 from knowledge_import_fixture import verify_import
+from knowledge_governance_fixture import verify_governance
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = "mcr.microsoft.com/dotnet/sdk:10.0"
@@ -59,7 +60,7 @@ def guid(suffix):
     return "00000000-0000-4000-8000-" + suffix.rjust(12, "0")
 
 
-def verify(state_root, with_preview=False, with_import=False):
+def verify(state_root, with_preview=False, with_import=False, with_governance=False):
     state = state_root / "state"
     fixtures = state_root / "fixtures"
     browser = state_root / "browser"
@@ -148,6 +149,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
         shutil.copy2(ROOT / "web/e2e/knowledge-preview.mjs", browser)
     if with_import:
         shutil.copy2(ROOT / "web/e2e/knowledge-import.mjs", browser)
+    if with_governance:
+        shutil.copy2(ROOT / "web/e2e/knowledge-governance.mjs", browser)
     docker("run", "--rm", "--user", f"{UID}:{GID}", *mount(browser, "/check"), "-w", "/check",
            NODE, "npm", "ci", "--cache", "/tmp/npm", "--no-audit", "--no-fund", quiet=True)
 
@@ -216,9 +219,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
         assert sql(count_as("3", "a"), owner=False).stdout.strip() == "0"
         sql("UPDATE knowledge.sources SET enabled=true " + source)
         approval = f"WHERE organization_id='{guid('a')}' AND id='{guid('6a1')}';"
-        sql(f"UPDATE knowledge.document_approvals SET revoked_at=now(), revoked_by='{guid('1')}' " + approval)
-        assert sql(count_as("3", "a"), owner=False).stdout.strip() == "0"
-        sql("UPDATE knowledge.document_approvals SET revoked_at=NULL, revoked_by=NULL " + approval)
+        revoked = sql(f"""BEGIN;
+            UPDATE knowledge.document_approvals SET revoked_at=now(), revoked_by='{guid('1')}' {approval}
+            SET LOCAL ROLE aip_i1_app;
+            SET LOCAL app.subject_id='{guid('3')}'; SET LOCAL app.organization_id='{guid('a')}';
+            SELECT count(*) FROM knowledge.document_versions;
+            ROLLBACK;""").stdout.strip()
+        assert revoked == "0", revoked
         print("PASS source disable and approval revocation prevent snapshot reads", flush=True)
         for operation in ("UPDATE knowledge.document_versions SET markdown_snapshot='other'",
                           "DELETE FROM knowledge.document_versions",
@@ -279,6 +286,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
             f"WHERE organization_id='{guid('a')}' AND document_id='{guid('1a1')}' AND subject_id='{guid('3')}';")
         assert sql(count_as("3", "a"), owner=False).stdout.strip() == "0"
         browser_tests("--revoked")
+        if with_governance:
+            verify_governance(sql, browser_tests, state, guid)
     except Exception:
         for container in containers:
             logs = docker("logs", "--tail", "25", container, quiet=True, check=False)
@@ -294,6 +303,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--with-preview", action="store_true", help="validate the first M02 slice against a synthetic Git endpoint")
     parser.add_argument("--with-import", action="store_true", help="validate M02 preview and governed import against synthetic Git")
+    parser.add_argument("--with-governance", action="store_true", help="validate M03 review, approval, publication, audit and references")
     arguments = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aip-kh-m01-") as directory:
-        verify(Path(directory), with_preview=arguments.with_preview or arguments.with_import, with_import=arguments.with_import)
+        with_import = arguments.with_import or arguments.with_governance
+        verify(Path(directory), with_preview=arguments.with_preview or with_import, with_import=with_import,
+               with_governance=arguments.with_governance)

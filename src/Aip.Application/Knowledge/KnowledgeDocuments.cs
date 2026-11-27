@@ -17,12 +17,15 @@ public sealed record DocumentDetail(Guid Id, string Title, Guid CategoryId, stri
     int Revision, string? FallbackLanguage)
     : DocumentSummary(Id, Title, CategoryId, Language, VersionId, VersionLabel, Classification, Status);
 public sealed record DocumentPage(IReadOnlyList<DocumentSummary> Items, int Total, int Limit, int Offset);
+public sealed record DocumentReference(string RelationType, string TargetKind, Guid TargetId);
+public sealed record ReferencePage(IReadOnlyList<DocumentReference> Items, int Total, int Limit, int Offset);
 
 public interface IKnowledgeDocuments
 {
     Task<DocumentPage> List(DocumentQuery query);
     Task<DocumentPage?> Versions(Guid documentId, DocumentReadOptions options, int limit, int offset);
     Task<DocumentDetail?> Find(Guid documentId, DocumentReadOptions options, Guid? versionId = null);
+    Task<ReferencePage?> References(Guid documentId, DocumentReadOptions options, int limit, int offset);
 }
 
 public interface IKnowledgeSnapshots
@@ -55,6 +58,15 @@ public sealed class KnowledgeDocuments(OrganizationAccess access, IKnowledgeDocu
     {
         await access.Authorize(actor, organization, write: false, adminOnly: false);
         var result = await documents.Find(documentId, options, versionId);
+        await access.Commit();
+        return result;
+    }
+
+    public async Task<ReferencePage?> References(Guid actor, Guid organization, Guid documentId,
+        DocumentReadOptions options, int limit, int offset)
+    {
+        await access.Authorize(actor, organization, write: false, adminOnly: false);
+        var result = await documents.References(documentId, options, limit, offset);
         await access.Commit();
         return result;
     }

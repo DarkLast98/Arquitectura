@@ -88,6 +88,34 @@ public sealed class PostgresKnowledgeDocuments(DbSession db) : IKnowledgeDocumen
         return details.SingleOrDefault();
     }
 
+    public async Task<ReferencePage?> References(Guid documentId, DocumentReadOptions options, int limit, int offset)
+    {
+        await SelectView(options.View);
+        var pages = await db.Rows<ReferencePage>($$"""
+            WITH edition AS (
+                SELECT v.id
+                {{VisibleVersions}}
+                  AND v.document_id = @document
+                ORDER BY (v.language = @language::text) DESC NULLS LAST, v.imported_at DESC, v.language, v.id
+                LIMIT 1
+            ), matches AS (
+                SELECT r.* FROM edition e
+                CROSS JOIN LATERAL knowledge.reference_targets(@organization,e.id) r
+                WHERE r.target_kind='document_version' OR EXISTS (
+                    SELECT FROM catalog.entities c WHERE (c.organization_id,c.id)=(@organization,r.target_id) AND c.status='active'
+                )
+            ), page AS (
+                SELECT * FROM matches ORDER BY relation_type,target_kind,target_id LIMIT @limit OFFSET @offset
+            )
+            SELECT jsonb_build_object(
+                'items',COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY relation_type,target_kind,target_id) FROM page),'[]'::jsonb),
+                'total',(SELECT count(*) FROM matches),'limit',@limit,'offset',@offset
+            )::text WHERE EXISTS(SELECT FROM edition)
+            """, ("organization", db.OrganizationId), ("document", documentId), ("language", options.Language),
+            ("limit", limit), ("offset", offset));
+        return pages.SingleOrDefault();
+    }
+
     private Task SelectView(KnowledgeView view) => db.Execute(
         "SELECT set_config('app.knowledge_view', @view, true)",
         ("view", view == KnowledgeView.Management ? "management" : "published"));

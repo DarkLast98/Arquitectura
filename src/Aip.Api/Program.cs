@@ -27,6 +27,8 @@ builder.Services.AddScoped<IdentityService>();
 builder.Services.AddScoped<CatalogService>();
 builder.Services.AddScoped<IKnowledgeDocuments, PostgresKnowledgeDocuments>();
 builder.Services.AddScoped<KnowledgeDocuments>();
+builder.Services.AddScoped<IKnowledgeGovernance, PostgresKnowledgeGovernance>();
+builder.Services.AddScoped<KnowledgeGovernance>();
 builder.Services.AddScoped<IKnowledgePreviewStore, PostgresKnowledgePreviewStore>();
 builder.Services.AddScoped<IEditorialMetadataReader, MarkdownEditorialMetadataReader>();
 builder.Services.AddScoped<SynchronizationPreview>();
@@ -83,6 +85,7 @@ app.MapGet("/contracts/openapi/catalog.v1.json", () => Results.File(Path.Combine
 app.MapGet("/openapi.json", () => Results.Redirect("/contracts/openapi/catalog.v1.json"));
 app.MapCatalog();
 app.MapKnowledge();
+app.MapKnowledgeGovernance();
 app.MapKnowledgeSynchronization();
 var webRoot = builder.Configuration["Aip:WebRoot"];
 if (webRoot is not null && Directory.Exists(webRoot))

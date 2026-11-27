@@ -36,6 +36,13 @@ public static class KnowledgeEndpoints
                 Options(query), Number(query, "limit", 20, 1, 100), Number(query, "offset", 0, 0, 10000));
             return Results.Ok(page ?? throw Missing());
         });
+        knowledge.MapGet("/documents/{id}/references", async (string organizationId, string id, HttpContext context, KnowledgeDocuments service) =>
+        {
+            var query = context.Request.Query;
+            var page = await service.References(Actor(context), Id(organizationId, "organizationId"), Id(id, "id"),
+                Options(query), Number(query, "limit", 20, 1, 100), Number(query, "offset", 0, 0, 10000));
+            return Results.Ok(page ?? throw Missing());
+        });
     }
 
     private static async Task<IResult> ReadDocument(string organizationId, string id, Guid? versionId,
@@ -49,7 +56,7 @@ public static class KnowledgeEndpoints
 
     private static ApiProblem Missing() => new(404, "KH_DOCUMENT_NOT_FOUND", "El recurso no está disponible");
 
-    private static DocumentReadOptions Options(IQueryCollection query)
+    internal static DocumentReadOptions Options(IQueryCollection query)
     {
         var view = Value(query, "view") switch
         {
@@ -63,7 +70,7 @@ public static class KnowledgeEndpoints
         return new(view, language);
     }
 
-    private static int Number(IQueryCollection query, string name, int fallback, int min, int max)
+    internal static int Number(IQueryCollection query, string name, int fallback, int min, int max)
     {
         var value = Value(query, name);
         if (value is null)
@@ -72,19 +79,19 @@ public static class KnowledgeEndpoints
             ? number : throw Invalid(name);
     }
 
-    private static Guid Actor(HttpContext context) =>
+    internal static Guid Actor(HttpContext context) =>
         Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor) && actor != Guid.Empty
             ? actor : throw new AccessFault(AccessFailure.Unauthenticated, "AUTH_SUBJECT", "Identidad no disponible");
 
-    private static Guid? OptionalId(IQueryCollection query, string name) =>
+    internal static Guid? OptionalId(IQueryCollection query, string name) =>
         Value(query, name) is { } value ? Id(value, name) : null;
 
-    private static Guid Id(string value, string name) =>
+    internal static Guid Id(string value, string name) =>
         Guid.TryParseExact(value, "D", out var id) && id != Guid.Empty ? id : throw Invalid(name);
 
-    private static string? Value(IQueryCollection query, string name) =>
+    internal static string? Value(IQueryCollection query, string name) =>
         !query.TryGetValue(name, out var values) ? null : values.Count == 1 ? values[0] : throw Invalid(name);
 
-    private static ApiProblem Invalid(string parameter) =>
+    internal static ApiProblem Invalid(string parameter) =>
         new(400, "KH_QUERY_INVALID", $"Parámetro inválido: {parameter}");
 }
