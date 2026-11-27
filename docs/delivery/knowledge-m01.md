@@ -60,6 +60,10 @@ Chromium inició sesión por OIDC con los cuatro perfiles. La API devolvió la v
 3. Cambiar **Idioma de la interfaz** a **English**. Aparece **Provenance** y el idioma original, el contenido y el hash del documento se conservan. Volver a **Español**.
 4. Con una cuenta miembro de ambas organizaciones, cambiar de A a B. El listado de B muestra su documento y retira los de A. Pulsar **Catálogo arquitectónico** para regresar a I1.
 
+## Aceptación funcional ACC-KH-M01-001
+
+El 2026-11-27, Executive Office comunicó la aceptación funcional de I1.1-M01. El fundador confirmó la consulta documental, el contenido, las versiones, la procedencia y el hash. Confirmó también ES/EN con el idioma original preservado, búsqueda con y sin resultados, aislamiento visible entre organizaciones y continuidad del catálogo I1. Esta aceptación se conserva junto con el resultado técnico del commit `4d5dbd3` y la verificación del Compose habitual en `50eaa66`.
+
 ## Pendientes
 
 M02 continúa con Git, previsualización, importación y cuarentena. M03 incorpora los comandos de gobierno documental. El resto de la experiencia corresponde a M04. GATE-02 conserva la regresión integral de I1, la revisión de seguridad de entrega y la evidencia de recuperación.
