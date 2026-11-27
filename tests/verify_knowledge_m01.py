@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate Knowledge M01 against a disposable PostgreSQL, Keycloak and browser."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -55,7 +56,7 @@ def guid(suffix):
     return "00000000-0000-4000-8000-" + suffix.rjust(12, "0")
 
 
-def verify(state_root):
+def verify(state_root, with_preview=False):
     state = state_root / "state"
     fixtures = state_root / "fixtures"
     browser = state_root / "browser"
@@ -101,7 +102,7 @@ def verify(state_root):
         containers.append(container)
         return container
 
-    def browser_tests(*args):
+    def browser_tests(*args, script="knowledge-m01.mjs"):
         docker(
             "run", "--rm", "--network", name, "--shm-size", "256m", *mount(state, "/state", readonly=True),
             *mount(browser, "/check", readonly=True), *mount(ROOT, "/workspace", readonly=True),
@@ -109,7 +110,7 @@ def verify(state_root):
             'nss_db="$HOME/.pki/nssdb"; mkdir -p "$nss_db"; '
             'certutil -N -d "sql:$nss_db" --empty-password && '
             'certutil -A -d "sql:$nss_db" -t "C,," -n "AIP M01 CA" -i /state/tls/ca.crt && '
-            "NODE_EXTRA_CA_CERTS=/state/tls/ca.crt node knowledge-m01.mjs \"$@\"", "aip-m01", *args,
+            "NODE_EXTRA_CA_CERTS=/state/tls/ca.crt node \"$@\"", "aip-test", script, *args,
         )
 
     print("Building the M01 application and isolated test tools.", flush=True)
@@ -132,6 +133,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
     for filename in ("package.json", "package-lock.json"):
         shutil.copy2(ROOT / "web" / filename, browser / filename)
     shutil.copy2(ROOT / "web/e2e/knowledge-m01.mjs", browser)
+    if with_preview:
+        shutil.copy2(ROOT / "web/e2e/knowledge-preview.mjs", browser)
     docker("run", "--rm", "--user", f"{UID}:{GID}", *mount(browser, "/check"), "-w", "/check",
            NODE, "npm", "ci", "--cache", "/tmp/npm", "--no-audit", "--no-fund", quiet=True)
 
@@ -175,7 +178,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
         assert count == "0", count
         assert sql("SELECT (rolsuper OR rolbypassrls)::text FROM pg_roles WHERE rolname=current_user;", owner=False).stdout.strip() == "false"
         assert sql("SELECT count(*) FROM audit.knowledge_events WHERE operation='snapshot_imported';").stdout.strip() == "3"
-        assert sql("SELECT count(*) FROM public.schema_migrations;").stdout.strip() == "7"
+        expected_migrations = len(list((ROOT / "src/Aip.Infrastructure/Postgres/Migrations").glob("*.sql")))
+        assert sql("SELECT count(*) FROM public.schema_migrations;").stdout.strip() == str(expected_migrations)
         print("PASS additive migrations replay, forced RLS and snapshot audit events", flush=True)
 
         def count_as(actor, organization):
@@ -213,11 +217,43 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
         print("PASS role isolation across contexts, no-context denial, tenant FKs and immutable records", flush=True)
 
         tool("python3", "-c", HTTPS_READY, ISSUER + "/.well-known/openid-configuration", quiet=True)
+        if with_preview:
+            tool("sh", "-ec", """
+                cd /state/tls
+                openssl req -new -newkey rsa:2048 -nodes -keyout git-fixture.key -out git-fixture.csr \
+                    -subj /CN=api.github.com -addext subjectAltName=DNS:api.github.com
+                openssl x509 -req -in git-fixture.csr -CA ca.crt -CAkey ca.key -set_serial 82 \
+                    -copy_extensions copy -days 1 -out git-fixture.crt
+                """, quiet=True)
+            start("git-fixture", "--network-alias", "api.github.com", *mount(state, "/state", readonly=True),
+                  *mount(ROOT, "/workspace", readonly=True), TOOLS, "python3", "tests/knowledge_preview_git.py")
+            tool("python3", "-c", HTTPS_READY, "https://api.github.com/health", quiet=True)
         start("api", "--user", f"{UID}:{GID}", *mount(state, "/state"),
               "-e", "ASPNETCORE_URLS=https://+:7240", "-e", "AIP_CONFIG=/state/appsettings.json",
               "-e", "SSL_CERT_FILE=/state/tls/bundle.pem", API)
         tool("python3", "-c", HTTPS_READY, ORIGIN + "/health", quiet=True)
         browser_tests()
+
+        if with_preview:
+            source_id, org = guid("3fc"), guid("a")
+            sql(f"""
+                INSERT INTO knowledge.sources
+                    (organization_id,id,repo,authorized_ref,allowed_prefixes,classification)
+                VALUES ('{org}','{source_id}','https://github.com/aip-test/knowledge-demo','refs/heads/main',ARRAY['docs'],'internal');
+                INSERT INTO knowledge.source_grants
+                    (organization_id,source_id,subject_id,permission,valid_from,valid_until)
+                VALUES ('{org}','{source_id}','{guid('2')}','preview',now(),NULL),
+                       ('{org}','{source_id}','{guid('1')}','import',now(),NULL),
+                       ('{org}','{source_id}','{guid('3')}','preview',now()-interval '2 days',now()-interval '1 day');
+                """)
+            tables = ("documents", "document_versions", "document_sync_runs", "document_approvals",
+                      "document_publications", "document_access_policies")
+            observe = "\n".join(f"SELECT count(*) FROM knowledge.{table};" for table in tables)
+            observe += "\nSELECT count(*) FROM audit.knowledge_events;"
+            before = sql(observe).stdout
+            browser_tests(script="knowledge-preview.mjs")
+            assert sql(observe).stdout == before
+            print("PASS preview leaves documents, runs, governance, ACL and audit unchanged", flush=True)
 
         sql(f"UPDATE knowledge.document_access_policies SET revoked_at=now() "
             f"WHERE organization_id='{guid('a')}' AND document_id='{guid('1a1')}' AND subject_id='{guid('3')}';")
@@ -235,5 +271,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--with-preview", action="store_true", help="validate the first M02 slice against a synthetic Git endpoint")
+    arguments = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aip-kh-m01-") as directory:
-        verify(Path(directory))
+        verify(Path(directory), with_preview=arguments.with_preview)

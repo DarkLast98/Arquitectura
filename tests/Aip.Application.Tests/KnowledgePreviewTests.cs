@@ -1,0 +1,82 @@
+using System.Security.Cryptography;
+using System.Text;
+using Aip.Modules.Knowledge;
+using Xunit;
+
+namespace Aip.Application.Tests;
+
+public sealed class KnowledgePreviewTests
+{
+    private static readonly Guid Actor = Guid.NewGuid();
+    private static readonly Guid Tenant = Guid.NewGuid();
+    private static readonly string Commit = new('a', 40);
+
+    [Theory]
+    [InlineData("../a.md")]
+    [InlineData("docs//a.md")]
+    [InlineData("docs/a.pdf")]
+    public void InvalidPathsFailBeforeReading(string path)
+    {
+        var error = Assert.Throws<PreviewFault>(() => new PreviewSelection(Guid.NewGuid(), Commit, [path]));
+        Assert.Equal(PreviewFailure.Invalid, error.Failure);
+    }
+
+    [Fact]
+    public async Task UnauthorizedPrefixDoesNotReadGit()
+    {
+        var ports = new PreviewPorts();
+        var service = new SynchronizationPreview(ports, ports, ports);
+        var error = await Assert.ThrowsAsync<PreviewFault>(() =>
+            service.Run(Actor, Tenant, new(ports.Source.Id, Commit, ["docs-other/a.md"]), CancellationToken.None));
+        Assert.Equal(PreviewFailure.Forbidden, error.Failure);
+        Assert.Equal(["authorize"], ports.Calls);
+    }
+
+    [Fact]
+    public async Task FilesWithTheSameEditionConflictAndDigestIsStable()
+    {
+        var ports = new PreviewPorts();
+        var service = new SynchronizationPreview(ports, ports, ports);
+        var first = await service.Run(Actor, Tenant, new(ports.Source.Id, Commit, ["docs/b.md", "docs/a.md"]), CancellationToken.None);
+        var second = await service.Run(Actor, Tenant, new(ports.Source.Id, Commit, ["docs/a.md", "docs/b.md"]), CancellationToken.None);
+        Assert.Equal(["authorize", "git", "evaluate", "authorize", "git", "evaluate"], ports.Calls);
+        Assert.All(first.Items, item => Assert.Equal(PreviewDisposition.Conflict, item.Disposition));
+        Assert.False(first.CanExecute);
+        Assert.Equal(first.PreviewSha256, second.PreviewSha256);
+        Assert.NotEqual(first.PreviewSha256, PreviewDigest.Create(Tenant, ports.Source with { PolicyRevision = 2 }, Commit, first.Items));
+    }
+
+    private sealed class PreviewPorts : IKnowledgePreviewStore, IKnowledgeGitSource, IEditorialMetadataReader
+    {
+        public List<string> Calls { get; } = [];
+        public PreviewSource Source { get; } = new(Guid.NewGuid(), "https://github.com/aip-test/demo", "refs/heads/main",
+            ["docs"], null, 1, 1);
+
+        public Task<PreviewSource> Authorize(Guid actor, Guid organization, Guid sourceId)
+        {
+            Calls.Add("authorize");
+            return Task.FromResult(Source);
+        }
+
+        public Task<IReadOnlyList<SourceFile>> Read(PreviewSource source, PreviewSelection selection, CancellationToken cancellation)
+        {
+            Calls.Add("git");
+            var bytes = Encoding.UTF8.GetBytes("synthetic");
+            var header = Encoding.ASCII.GetBytes($"blob {bytes.Length}\0");
+            var sha = Convert.ToHexStringLower(SHA1.HashData(header.Concat(bytes).ToArray()));
+            return Task.FromResult<IReadOnlyList<SourceFile>>(
+                selection.Paths.Select(path => new SourceFile(path, sha, bytes, null)).ToArray());
+        }
+
+        public EditorialMetadata Read(string markdown) => new("edition", "Synthetic", Actor, "guides", "1.0", "en-US", "internal", "D0");
+
+        public Task<IReadOnlyList<PreviewItem>> Evaluate(Guid actor, Guid organization, PreviewSource source,
+            string commit, IReadOnlyList<PreviewCandidate> candidates)
+        {
+            Calls.Add("evaluate");
+            Assert.All(candidates, candidate => Assert.Equal("KH_BATCH_EDITION_CONFLICT", candidate.Rejection));
+            return Task.FromResult<IReadOnlyList<PreviewItem>>(candidates.Select(candidate =>
+                new PreviewItem(candidate.Path, PreviewDisposition.Conflict, candidate.ContentSha256, candidate.Rejection)).ToArray());
+        }
+    }
+}

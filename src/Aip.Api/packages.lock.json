@@ -77,6 +77,11 @@
           "Microsoft.IdentityModel.Tokens": "8.19.2"
         }
       },
+      "YamlDotNet": {
+        "type": "Transitive",
+        "resolved": "18.1.0",
+        "contentHash": "5K+9KFg2TdTl7VXv88Qzi/0lqK6JFoNP3lRuImPYGRV7K/QYklDyTrj4+A+KAki1JsQi6qKY+hDyY7d6WRqjrw=="
+      },
       "aip.application": {
         "type": "Project",
         "dependencies": {
@@ -90,7 +95,8 @@
         "type": "Project",
         "dependencies": {
           "Aip.Application": "[1.0.0, )",
-          "Npgsql": "[10.0.3, )"
+          "Npgsql": "[10.0.3, )",
+          "YamlDotNet": "[18.1.0, )"
         }
       }
     }

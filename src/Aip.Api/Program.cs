@@ -3,6 +3,7 @@ using Aip.Modules.Catalog;
 using Aip.Modules.Catalog.Domain;
 using Aip.Modules.IdentityAccess;
 using Aip.Modules.Knowledge;
+using Aip.Infrastructure.Knowledge;
 using Aip.Infrastructure.Postgres;
 using Microsoft.AspNetCore.Antiforgery;
 using Aip.Adapters.Http;
@@ -26,6 +27,19 @@ builder.Services.AddScoped<IdentityService>();
 builder.Services.AddScoped<CatalogService>();
 builder.Services.AddScoped<IKnowledgeDocuments, PostgresKnowledgeDocuments>();
 builder.Services.AddScoped<KnowledgeDocuments>();
+builder.Services.AddScoped<IKnowledgePreviewStore, PostgresKnowledgePreviewStore>();
+builder.Services.AddScoped<IEditorialMetadataReader, MarkdownEditorialMetadataReader>();
+builder.Services.AddScoped<SynchronizationPreview>();
+builder.Services.AddHttpClient("KnowledgeGitHub", client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        ConnectTimeout = TimeSpan.FromSeconds(10)
+    })
+    .RemoveAllLoggers();
+builder.Services.AddScoped<IKnowledgeGitSource>(services => new GitHubKnowledgeSource(
+    services.GetRequiredService<IHttpClientFactory>().CreateClient("KnowledgeGitHub"),
+    alias => builder.Configuration["Knowledge:GitHub:Credentials:" + alias]));
 builder.AddIdentityAccess();
 var app = builder.Build();
 app.Use(async (ctx, next) =>
@@ -67,6 +81,7 @@ app.MapGet("/contracts/openapi/catalog.v1.json", () => Results.File(Path.Combine
 app.MapGet("/openapi.json", () => Results.Redirect("/contracts/openapi/catalog.v1.json"));
 app.MapCatalog();
 app.MapKnowledge();
+app.MapKnowledgeSynchronization();
 var webRoot = builder.Configuration["Aip:WebRoot"];
 if (webRoot is not null && Directory.Exists(webRoot))
 {

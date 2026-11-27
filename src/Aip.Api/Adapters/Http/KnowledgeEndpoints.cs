@@ -24,16 +24,30 @@ public static class KnowledgeEndpoints
                 OptionalId(query, "category_id"), OptionalId(query, "collection_id"));
             return Results.Ok(await service.List(Actor(context), Id(organizationId, "organizationId"), parameters));
         });
-        knowledge.MapGet("/documents/{id}", async (string organizationId, string id, HttpContext context, KnowledgeDocuments service) =>
+        knowledge.MapGet("/documents/{id}", (string organizationId, string id, HttpContext context, KnowledgeDocuments service) =>
+            ReadDocument(organizationId, id, null, context, service));
+        knowledge.MapGet("/documents/{id}/versions/{versionId}",
+            (string organizationId, string id, string versionId, HttpContext context, KnowledgeDocuments service) =>
+                ReadDocument(organizationId, id, Id(versionId, "versionId"), context, service));
+        knowledge.MapGet("/documents/{id}/versions", async (string organizationId, string id, HttpContext context, KnowledgeDocuments service) =>
         {
-            var document = await service.Find(Actor(context), Id(organizationId, "organizationId"), Id(id, "id"),
-                Options(context.Request.Query));
-            if (document is null)
-                throw new ApiProblem(404, "KH_DOCUMENT_NOT_FOUND", "El recurso no está disponible");
-            context.Response.Headers.ETag = "\"" + document.Revision.ToString(CultureInfo.InvariantCulture) + "\"";
-            return Results.Ok(document);
+            var query = context.Request.Query;
+            var page = await service.Versions(Actor(context), Id(organizationId, "organizationId"), Id(id, "id"),
+                Options(query), Number(query, "limit", 20, 1, 100), Number(query, "offset", 0, 0, 10000));
+            return Results.Ok(page ?? throw Missing());
         });
     }
+
+    private static async Task<IResult> ReadDocument(string organizationId, string id, Guid? versionId,
+        HttpContext context, KnowledgeDocuments service)
+    {
+        var document = await service.Find(Actor(context), Id(organizationId, "organizationId"), Id(id, "id"),
+            Options(context.Request.Query), versionId) ?? throw Missing();
+        context.Response.Headers.ETag = "\"" + document.Revision.ToString(CultureInfo.InvariantCulture) + "\"";
+        return Results.Ok(document);
+    }
+
+    private static ApiProblem Missing() => new(404, "KH_DOCUMENT_NOT_FOUND", "El recurso no está disponible");
 
     private static DocumentReadOptions Options(IQueryCollection query)
     {

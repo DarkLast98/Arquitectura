@@ -1,6 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
-
 namespace Aip.Modules.Knowledge.Domain;
 
 // Pure domain invariants. No source retrieval, authorization enforcement or publication side effects.
@@ -45,30 +42,11 @@ public sealed class DocumentSnapshot
             throw new KnowledgeValidationException("Invalid editorial version");
         if (!DocumentMetadata.IsLanguage(language) || !DocumentMetadata.IsClassification(classification))
             throw new KnowledgeValidationException("Invalid metadata");
-        if (commit is null || blob is null || !IsGitSha(commit) || !IsGitSha(blob))
+        if (commit is null || blob is null || !GitDocument.IsObjectId(commit) || !GitDocument.IsObjectId(blob))
             throw new KnowledgeValidationException("Invalid source identity");
-        if (string.IsNullOrEmpty(path) || path.Length > 512 || path.Contains('\\') ||
-            path.Any(char.IsControl) || path.Split('/').Any(s => s is "" or "." or ".."))
+        if (!GitDocument.IsRelativePath(path))
             throw new KnowledgeValidationException("Invalid source path");
-        if (bytes is null)
-            throw new KnowledgeValidationException("Missing snapshot");
-        if (bytes.Length > 256 * 1024)
-            throw new KnowledgeValidationException("Snapshot too large");
-        // Both hashes and the decoded snapshot must describe the same private copy.
-        var payload = bytes.ToArray();
-        using var gitHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
-        gitHash.AppendData(Encoding.ASCII.GetBytes(FormattableString.Invariant($"blob {payload.Length}\0")));
-        gitHash.AppendData(payload);
-        if (!string.Equals(Convert.ToHexStringLower(gitHash.GetHashAndReset()), blob, StringComparison.Ordinal))
-            throw new KnowledgeValidationException("Source blob mismatch");
-        string markdown;
-        try { markdown = new UTF8Encoding(false, true).GetString(payload); }
-        catch (DecoderFallbackException) { throw new KnowledgeValidationException("Invalid UTF-8"); }
-        if (markdown.Contains('\0')) throw new KnowledgeValidationException("Invalid text");
-        return new(org, document, source, version, language, classification, commit, blob, path,
-            Convert.ToHexStringLower(SHA256.HashData(payload)), markdown);
+        var content = GitDocument.Verify(blob, bytes);
+        return new(org, document, source, version, language, classification, commit, blob, path, content.Sha256, content.Markdown);
     }
-
-    private static bool IsGitSha(string value) =>
-        value.Length == 40 && value.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 }

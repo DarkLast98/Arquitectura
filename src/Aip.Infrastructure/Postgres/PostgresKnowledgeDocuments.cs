@@ -40,7 +40,31 @@ public sealed class PostgresKnowledgeDocuments(DbSession db) : IKnowledgeDocumen
         return pages.Single();
     }
 
-    public async Task<DocumentDetail?> Find(Guid documentId, DocumentReadOptions options)
+    public async Task<DocumentPage?> Versions(Guid documentId, DocumentReadOptions options, int limit, int offset)
+    {
+        await SelectView(options.View);
+        var pages = await db.Rows<DocumentPage>($$"""
+            WITH visible AS (
+                SELECT v.document_id AS id, v.title, access.category_id, v.language, v.id AS version_id,
+                       v.version_label, access.classification, access.status, v.imported_at
+                {{VisibleVersions}}
+                  AND v.document_id = @document
+            ), matches AS (
+                SELECT * FROM visible WHERE @language::text IS NULL OR language = @language
+            ), page AS (
+                SELECT * FROM matches ORDER BY imported_at DESC, version_id LIMIT @limit OFFSET @offset
+            )
+            SELECT jsonb_build_object(
+                'items', COALESCE((SELECT jsonb_agg(to_jsonb(page) - 'imported_at' ORDER BY imported_at DESC, version_id) FROM page), '[]'::jsonb),
+                'total', (SELECT count(*) FROM matches), 'limit', @limit, 'offset', @offset
+            )::text
+            WHERE EXISTS (SELECT FROM visible)
+            """, ("organization", db.OrganizationId), ("document", documentId), ("language", options.Language),
+            ("limit", limit), ("offset", offset));
+        return pages.SingleOrDefault();
+    }
+
+    public async Task<DocumentDetail?> Find(Guid documentId, DocumentReadOptions options, Guid? versionId = null)
     {
         await SelectView(options.View);
         var details = await db.Rows<DocumentDetail>($$"""
@@ -56,9 +80,11 @@ public sealed class PostgresKnowledgeDocuments(DbSession db) : IKnowledgeDocumen
             )::text
             {{VisibleVersions}}
               AND v.document_id = @document
+              AND (@version::uuid IS NULL OR v.id = @version)
             ORDER BY (v.language = @language::text) DESC NULLS LAST, v.imported_at DESC, v.language, v.id
             LIMIT 1
-            """, ("organization", db.OrganizationId), ("document", documentId), ("language", options.Language));
+            """, ("organization", db.OrganizationId), ("document", documentId), ("language", options.Language),
+            ("version", versionId));
         return details.SingleOrDefault();
     }
 

@@ -21,7 +21,8 @@ public sealed record DocumentPage(IReadOnlyList<DocumentSummary> Items, int Tota
 public interface IKnowledgeDocuments
 {
     Task<DocumentPage> List(DocumentQuery query);
-    Task<DocumentDetail?> Find(Guid documentId, DocumentReadOptions options);
+    Task<DocumentPage?> Versions(Guid documentId, DocumentReadOptions options, int limit, int offset);
+    Task<DocumentDetail?> Find(Guid documentId, DocumentReadOptions options, Guid? versionId = null);
 }
 
 public interface IKnowledgeSnapshots
@@ -40,10 +41,20 @@ public sealed class KnowledgeDocuments(OrganizationAccess access, IKnowledgeDocu
         return result;
     }
 
-    public async Task<DocumentDetail?> Find(Guid actor, Guid organization, Guid documentId, DocumentReadOptions options)
+    public async Task<DocumentPage?> Versions(Guid actor, Guid organization, Guid documentId,
+        DocumentReadOptions options, int limit, int offset)
     {
         await access.Authorize(actor, organization, write: false, adminOnly: false);
-        var result = await documents.Find(documentId, options);
+        var result = await documents.Versions(documentId, options, limit, offset);
+        await access.Commit();
+        return result;
+    }
+
+    public async Task<DocumentDetail?> Find(Guid actor, Guid organization, Guid documentId, DocumentReadOptions options,
+        Guid? versionId = null)
+    {
+        await access.Authorize(actor, organization, write: false, adminOnly: false);
+        var result = await documents.Find(documentId, options, versionId);
         await access.Commit();
         return result;
     }
