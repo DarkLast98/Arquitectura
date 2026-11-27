@@ -39,6 +39,27 @@ El inventario de archivos creados y modificados está en `git show --name-status
 
 Se corrigieron entradas incompletas de `DocumentSnapshot`, el punto de montaje de Angular, la carga de estilos bajo CSP y la pérdida de `Cache-Control: no-store` al responder errores. El verificador instaló la CA temporal en el almacén NSS del navegador para mantener activa la validación TLS. [Gestión de certificados en Chromium](https://chromium.googlesource.com/chromium/src/+/main/docs/linux/cert_management.md)
 
+## Validación funcional en aip-i1 · OT-DEV-003
+
+El 2026-11-27 se comprobó el Compose habitual con `docker compose -p aip-i1 ps --all`, HTTPS en el puerto `7240` y consultas PostgreSQL de solo lectura. `setup` y `migrate` habían terminado con código 0. El checksum de `007_knowledge_m01` coincidía con Git y las 13 tablas nuevas tenían RLS habilitada y forzada. El esquema documental contenía cero versiones, ACL y publicaciones antes de la provisión. La ejecución aislada de M01 había creado sus fixtures en un PostgreSQL temporal.
+
+Se ejecutó una copia temporal de `Aip.Knowledge.Fixture` en otra base. Se añadió una guía de demostración para `admin` y `architect` en A y permisos explícitos de lectura en B para sus miembros sintéticos. Se cargaron exclusivamente esos datos en `aip-i1` dentro de una transacción. La transacción comprobó el checksum, las identidades y membresías de demostración y que las tablas documentales estuvieran vacías. El resultado fue cuatro snapshots y cuatro eventos de auditoría, con tres publicaciones cuyos hechos de revisión y aprobación están separados. El borrador de A quedó oculto en la vista publicada.
+
+| Perfil y organización | Documento visible |
+| --- | --- |
+| `admin` o `architect` en A | Guía sintética de Knowledge Hub |
+| `reader` en A | Manual sintético A |
+| Miembros sintéticos de B, incluido `outsider` | Synthetic document B |
+
+Chromium inició sesión por OIDC con los cuatro perfiles. La API devolvió la versión `1.0`, la ruta y el commit sintético y un SHA-256 que coincidió con el cálculo sobre el Markdown recibido. La guía de A tiene el hash `7382b1b8f16628a3d7b7a16ffc865cefbda4b063a529a3c5b1f3a846255555d5`. La API devolvió 404 para el documento restringido de A consultado por `admin`, 403 para `outsider` en A y 404 para el identificador de A consultado en B. El rol de base de datos de la aplicación sin contexto obtuvo cero filas.
+
+### Comprobación del fundador
+
+1. Abrir el catálogo I1 en `https://localhost:7240/` usando la CA de desarrollo configurada. Iniciar sesión con una cuenta de demostración ya aprovisionada.
+2. Pulsar **Conocimiento**, elegir la organización que corresponda al perfil y abrir el documento de la tabla anterior. Comprobar **Versión**, **Contenido** y **Procedencia**. La fuente `fixture.invalid` identifica la demostración.
+3. Cambiar **Idioma de la interfaz** a **English**. Aparece **Provenance** y el idioma original, el contenido y el hash del documento se conservan. Volver a **Español**.
+4. Con una cuenta miembro de ambas organizaciones, cambiar de A a B. El listado de B muestra su documento y retira los de A. Pulsar **Catálogo arquitectónico** para regresar a I1.
+
 ## Pendientes
 
 M02 continúa con Git, previsualización, importación y cuarentena. M03 incorpora los comandos de gobierno documental. El resto de la experiencia corresponde a M04. GATE-02 conserva la regresión integral de I1, la revisión de seguridad de entrega y la evidencia de recuperación.
