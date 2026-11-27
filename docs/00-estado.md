@@ -63,3 +63,6 @@ Código evaluado `2a27cb8`, con dependencias reinstaladas, cachés vacías, Post
 ## Validación vigente de Clean Architecture / hexagonal
 
 Commit `1d5eeb7acb7458629ee6f8be1bfca133259767b0`: 67 pruebas correctas en exportación limpia, datos/cachés nuevos y auditorías npm/NuGet sin avisos. Núcleos .NET/TypeScript independientes, puertos tipados y adaptadores explícitos; RLS, OIDC, concurrencia y auditoría conservados. SPEC, ontología, contratos y migraciones permanecen intactos. [Matriz AC/OIDC/HEX y evidencia](delivery/refactor-clean-hexagonal-i1.md). El intento transitorio de preflight TIME_WAIT y su corrección están registrados; no se omite como si hubiese pasado. La API GitHub permanece bloqueada, sin atribuir aprobación o checks remotos. Sin fusión, producción o I2.
+
+## Inicio I1.1 — OT-DEV-001
+Autorización expresa de desarrollo en rama independiente tras GATE-01 GO. Base técnica Docker 0075446b5acd90dce7b69049cc13a471407e1480, descendiente de I1 main a6db52d5. Alcance: módulo documental aislado, versiones, búsqueda, importación Git controlada, revisión/aprobación/publicación separadas, colecciones y auditoría; sin alterar I1. Evidencias y documentos institucionales privados permanecen fuera de este repositorio público. No merge ni despliegue. Los estados de octubre anteriores son históricos.

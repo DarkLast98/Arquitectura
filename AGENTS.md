@@ -45,3 +45,6 @@ Antes de cerrar un cambio, revisar enlaces, consistencia de nombres y estados, t
 Antes de escribir código, debe existir aprobación explícita del usuario del alcance del incremento y de las decisiones necesarias. Registrar fecha, evidencia y documentos o versión cubiertos en [el estado](docs/00-estado.md). Si la aprobación ya está en la conversación, registrarla sin volver a pedirla. Silencio, publicación de documentos y commits no equivalen a aprobación.
 
 Resolver los pendientes bloqueantes de [PLANS](PLANS.md), conservar los demás como decisiones diferidas y actualizar la fase. Una autorización para el catálogo no autoriza agentes, evaluación normativa, infraestructura ni incrementos posteriores. Ante cambios de alcance, presentar impacto y continuar solo el trabajo independiente ya autorizado.
+
+## Autorización vigente I1.1
+OT-DEV-001 autoriza implementar Knowledge Hub en feature/i1.1-knowledge-hub tras decisión ejecutiva GATE-01 GO. Mantener I1 y sus migraciones/contratos intactos, sin Runtime, Neo4j, agentes activos, merge ni despliegue. Usar únicamente datos sintéticos y requisitos técnicos depurados; no copiar documentación corporativa privada. Regresión completa y recuperación en GATE-02.
