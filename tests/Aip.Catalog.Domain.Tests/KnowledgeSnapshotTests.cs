@@ -52,4 +52,27 @@ public class KnowledgeSnapshotTests
     [InlineData("es-CO", "public")]
     public void InvalidMetadataIsRejected(string language, string classification)
         => Assert.Throws<KnowledgeValidationException>(() => Create([65], language: language, classification: classification));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("invalid")]
+    [InlineData("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
+    public void InvalidCommitIsAValidationError(string? commit)
+        => Assert.Throws<KnowledgeValidationException>(() =>
+            DocumentSnapshot.Create(Org, Doc, Source, "1.0", "es-CO", "internal", commit, Blob([65]), "docs/example.md", [65]));
+
+    [Fact]
+    public void MissingContentIsAValidationError()
+        => Assert.Throws<KnowledgeValidationException>(() =>
+            DocumentSnapshot.Create(Org, Doc, Source, "1.0", "es-CO", "internal", Commit, Blob([]), "docs/example.md", null));
+
+    [Fact]
+    public void Utf8BomAndLineEndingsArePreserved()
+    {
+        var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true).GetPreamble()
+            .Concat(Encoding.UTF8.GetBytes("## Documento sintético\r\n")).ToArray();
+        var snapshot = Create(bytes);
+        Assert.Equal("\uFEFF## Documento sintético\r\n", snapshot.Markdown);
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(bytes)), snapshot.Sha256);
+    }
 }

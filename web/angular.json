@@ -13,6 +13,10 @@
             "tsConfig": "tsconfig.json",
             "index": "src/index.html",
             "styles": ["src/styles.css"],
+            "optimization": {
+              "scripts": true,
+              "styles": { "minify": true, "inlineCritical": false }
+            },
             "outputPath": "dist/aip"
           }
         },

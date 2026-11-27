@@ -1,0 +1,102 @@
+<a class="skip" href="#knowledge-main">{{ text().skip }}</a>
+<header class="knowledge-header">
+  <a class="brand" href="/">AIP<span>Architecture Intelligence Platform</span></a>
+  <a href="/">{{ text().catalog }}</a>
+  <label class="language-control">
+    {{ text().locale }}
+    <select [ngModel]="locale()" (ngModelChange)="changeLocale($event)">
+      <option value="es-CO" lang="es-CO">Español</option>
+      <option value="en-US" lang="en-US">English</option>
+    </select>
+  </label>
+  @if (state().session?.username) {
+    <button type="button" (click)="signOut()">{{ text().signout }}</button>
+  }
+</header>
+
+<main id="knowledge-main" tabindex="-1">
+  <section class="workspace">
+    <h1>Architecture Knowledge Hub</h1>
+    @if (state().session?.username) {
+      <label>
+        {{ text().organization }}
+        <select [ngModel]="state().organization?.id ?? ''" (ngModelChange)="selectOrganization($event)">
+          <option value="" disabled>{{ text().chooseOrganization }}</option>
+          @for (org of state().session?.organizations ?? []; track org.id) {
+            <option [value]="org.id">{{ org.name }}</option>
+          }
+        </select>
+      </label>
+    }
+  </section>
+
+  @if (state().error; as error) {
+    <div class="message error" role="alert">
+      {{ errorMessage() }}
+      @if (error.correlation) { <span>{{ text().reference }} {{ error.correlation }}</span> }
+    </div>
+  }
+
+  @if (state().pending) {
+    <p role="status">{{ text().loading }}</p>
+  } @else if (!state().session?.username) {
+    <button type="button" (click)="signIn()">{{ text().signin }}</button>
+  } @else if (state().document; as document) {
+    <article class="panel document">
+      <a [href]="url(state().organization!.id)">{{ text().documents }}</a>
+      <h2 class="document-title" [attr.lang]="document.language">{{ document.title }}</h2>
+      <dl class="provenance">
+        <div><dt>{{ text().version }}</dt><dd>{{ document.version }}</dd></div>
+        <div><dt>{{ text().revision }}</dt><dd>{{ document.revision }}</dd></div>
+        <div><dt>{{ text().language }}</dt><dd>{{ document.language }}</dd></div>
+        <div><dt>{{ text().classification }}</dt><dd>{{ text()[document.classification] }}</dd></div>
+      </dl>
+      <p>{{ text().published }}</p>
+      <section [attr.aria-label]="text().provenance">
+        <h3>{{ text().provenance }}</h3>
+        <dl class="provenance">
+          <div><dt>{{ text().source }}</dt><dd>{{ document.repository }}</dd></div>
+          <div><dt>{{ text().path }}</dt><dd><code>{{ document.path }}</code></dd></div>
+          <div><dt>{{ text().commit }}</dt><dd><code>{{ document.commit }}</code></dd></div>
+          <div><dt>{{ text().hash }}</dt><dd><code>{{ document.hash }}</code></dd></div>
+        </dl>
+      </section>
+      <section class="document-content" [attr.aria-label]="text().content" [attr.lang]="document.language">
+        @for (block of blocks(); track $index) {
+          @switch (block.kind) {
+            @case ("heading") { <h3>{{ block.text }}</h3> }
+            @case ("code") { <pre><code>{{ block.text }}</code></pre> }
+            @case ("paragraph") { <p>{{ block.text }}</p> }
+          }
+        }
+      </section>
+    </article>
+  } @else if (state().organization; as organization) {
+    <section class="panel">
+      <h2>{{ text().documents }}</h2>
+      <form class="search" (ngSubmit)="submit()">
+        <label>{{ text().search }} <input type="search" name="search" [(ngModel)]="search" maxlength="128" /></label>
+        <button type="submit">{{ text().submit }}</button>
+      </form>
+      @if (state().page; as result) {
+        <ul class="document-list">
+          @for (document of result.items; track document.id) {
+            <li><a [href]="url(organization.id, document.id)" [attr.lang]="document.language">{{ document.title }}</a></li>
+          }
+        </ul>
+        @if (!result.items.length) { <p role="status">{{ text().empty }}</p> }
+        @if (result.offset > 0 || result.total > result.limit) {
+          <div class="pagination">
+            <button type="button" [disabled]="result.offset === 0" (click)="page(result.offset - result.limit)">
+              {{ text().previous }}
+            </button>
+            <button type="button" [disabled]="result.offset + result.limit >= result.total || result.offset + result.limit > 10000"
+                    (click)="page(result.offset + result.limit)">{{ text().next }}</button>
+          </div>
+        }
+      }
+    </section>
+  } @else if (!state().error) {
+    <p>{{ text().empty }}</p>
+  }
+</main>

@@ -2,6 +2,7 @@ using Aip.Modules.Audit;
 using Aip.Modules.Catalog;
 using Aip.Modules.Catalog.Domain;
 using Aip.Modules.IdentityAccess;
+using Aip.Modules.Knowledge;
 using Aip.Infrastructure.Postgres;
 using Microsoft.AspNetCore.Antiforgery;
 using Aip.Adapters.Http;
@@ -23,12 +24,18 @@ builder.Services.AddScoped<IIdentityPort, PostgresIdentity>();
 builder.Services.AddScoped<OrganizationAccess>();
 builder.Services.AddScoped<IdentityService>();
 builder.Services.AddScoped<CatalogService>();
+builder.Services.AddScoped<IKnowledgeDocuments, PostgresKnowledgeDocuments>();
+builder.Services.AddScoped<KnowledgeDocuments>();
 builder.AddIdentityAccess();
 var app = builder.Build();
 app.Use(async (ctx, next) =>
 {
-    ctx.Response.Headers.CacheControl = "no-store";
-    ctx.Response.Headers.XContentTypeOptions = "nosniff";
+    ctx.Response.OnStarting(() =>
+    {
+        ctx.Response.Headers.CacheControl = "no-store";
+        ctx.Response.Headers.XContentTypeOptions = "nosniff";
+        return Task.CompletedTask;
+    });
     try { await next(); }
     catch (Exception exception)
     {
@@ -59,12 +66,23 @@ app.MapGet("/contracts/schemas/catalog/0.1.0/catalog.schema.json", () => Results
 app.MapGet("/contracts/openapi/catalog.v1.json", () => Results.File(Path.Combine(AppContext.BaseDirectory, "contracts", "openapi", "catalog.v1.json"), "application/json"));
 app.MapGet("/openapi.json", () => Results.Redirect("/contracts/openapi/catalog.v1.json"));
 app.MapCatalog();
+app.MapKnowledge();
 var webRoot = builder.Configuration["Aip:WebRoot"];
 if (webRoot is not null && Directory.Exists(webRoot))
 {
     var provider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(Path.GetFullPath(webRoot));
     app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = provider });
     app.UseStaticFiles(new StaticFileOptions { FileProvider = provider });
-    app.MapFallback((HttpContext ctx) => ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/auth") ? Results.NotFound() : Results.File(Path.Combine(webRoot, "index.html"), "text/html"));
+    app.MapFallback((HttpContext ctx) =>
+    {
+        var path = ctx.Request.Path;
+        if (path.StartsWithSegments("/api") || path.StartsWithSegments("/auth"))
+            return Results.NotFound();
+        if (path.StartsWithSegments("/knowledge") || path.StartsWithSegments("/org"))
+            ctx.Response.Headers.ContentSecurityPolicy =
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+                "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+        return Results.File(Path.Combine(webRoot, "index.html"), "text/html");
+    });
 }
 app.Run();

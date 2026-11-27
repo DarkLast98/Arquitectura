@@ -11,6 +11,8 @@
   },
   "files": [
     "src/app/domain/catalog-model.ts",
-    "src/app/application/catalog-workspace.ts"
+    "src/app/application/catalog-workspace.ts",
+    "src/app/domain/knowledge-document.ts",
+    "src/app/application/knowledge-workspace.ts"
   ]
 }
