@@ -1,6 +1,6 @@
 # Plan de evolución de AIP
 
-**I1 / Trabajo B: refactorización Clean Architecture/hexagonal validada técnicamente; revisión y fusión humanas pendientes del PR #1.** Evidencia: usuario «aprobado, implementa el PR», referido a PLAN-I1-B v1.0 en `469f2dc`. No se autoriza fusión automática, despliegue ni I2.
+**I1 / Trabajo B: refactorización Clean Architecture/hexagonal validada históricamente; PR #1 fusionado el 2026-10-22.** Evidencia: usuario «aprobado, implementa el PR», referido a PLAN-I1-B v1.0 en `469f2dc`. No se autoriza fusión automática, despliegue ni I2.
 
 ## Refactorización autorizada de I1
 
@@ -15,7 +15,7 @@ La instrucción posterior del usuario de trabajar entorno/código con Clean Arch
 | B0 | Aprobación registrada, versiones fijadas, contratos, OIDC configurable y migraciones locales. | Implementado y verificado. |
 | B1 | Recorrido completo capacidad/aplicación/relación con membresía, RLS, revisión y auditoría. | Implementado y verificado. |
 | B2 | Tres entidades, dos relaciones, operaciones y pantallas de SPEC-CAT-001. | Implementado y verificado. |
-| B3 | Contratos, concurrencia, reinicio y seguridad OIDC; instrucciones y evidencia. | Verificación técnica superada; revisión humana del PR pendiente. |
+| B3 | Contratos, concurrencia, reinicio y seguridad OIDC; instrucciones y evidencia. | Verificación técnica histórica superada; PR #1 fusionado. |
 
 Se reutilizaron partes compatibles del prototipo `work/52c653d`; su autenticación por contraseña no se importa y su evidencia no valida esta rama. Cada prueba reportada corresponde a la implementación OIDC actual. La [frontera con v0.2](docs/delivery/compatibilidad-metamodelo-v02.md) se conserva.
 
@@ -44,4 +44,4 @@ I2–I5 son propuestas, sin fechas ni capacidad asignadas. No se introducen Neo4
 
 ## Siguiente incremento recomendado
 
-Tras revisar y fusionar I1 mediante decisión humana, preparar **solo la definición de I2**: comparar el metamodelo v0.2 publicado, mapear diferencias con los cinco tipos estables, definir manifiesto/versionado de paquetes y activación por organización y registrar ADR propuestos de compatibilidad/migración. Mantener datos y contratos I1 durante la transición. Implementar I2 requiere una nueva aprobación expresa.
+Con I1 integrado, preparar **solo la definición de I2**: comparar el metamodelo v0.2 publicado, mapear diferencias con los cinco tipos estables, definir manifiesto/versionado de paquetes y activación por organización y registrar ADR propuestos de compatibilidad/migración. Mantener datos y contratos I1 durante la transición. Implementar I2 requiere una nueva aprobación expresa.
