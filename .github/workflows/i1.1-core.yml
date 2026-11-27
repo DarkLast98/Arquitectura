@@ -1,0 +1,19 @@
+name: I1.1 incremental core checks
+on:
+  push:
+    branches: [feature/i1.1-knowledge-hub]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - run: python3 scripts/check-architecture.py
+      - run: dotnet restore tests/Aip.Catalog.Domain.Tests/Aip.Catalog.Domain.Tests.csproj --locked-mode
+      - run: dotnet test tests/Aip.Catalog.Domain.Tests/Aip.Catalog.Domain.Tests.csproj --no-restore --logger "console;verbosity=normal"
