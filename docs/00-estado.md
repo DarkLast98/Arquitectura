@@ -1,6 +1,10 @@
 # Estado de AIP
 
-**Fecha:** 2026-10-21 America/Bogota. **Fase:** I1 refactorizado a Clean Architecture/hexagonal y validado técnicamente; revisión/fusión humanas pendientes del PR #1. **Fusión:** no autorizada automáticamente. **Producción e I2:** fuera de alcance.
+**Actualización:** 2026-11-26 America/Bogota. **Fase:** I1 integrado en main mediante PR #1 el 2026-10-22; validación técnica histórica de Clean Architecture/hexagonal. **Fusión:** no autorizada automáticamente. **Producción e I2:** fuera de alcance.
+
+## Reconciliación de estado
+
+Main observado: `a6db52d5ea5ab6723af318a03fc8d02b22903069`. PR #1 fusionado. PR #2 de Docker permanece abierto en borrador; su smoke CI no equivale a regresión integral. Las referencias históricas inferiores describen el estado de sus fechas originales. Ningún incremento posterior ni despliegue queda autorizado por esta actualización.
 
 ## Evidencia y autorización
 
