@@ -164,18 +164,23 @@
           <h2>{{ text().preview }}</h2>
           @if (directory.capabilities.preview_sources.length) {
             <form class="knowledge-form" (ngSubmit)="preview()">
-              <label>{{ text().source }}
-                <select name="source" [(ngModel)]="source" required>
+              <div>
+                <label for="preview-source">{{ text().source }}</label>
+                <select id="preview-source" name="source" [(ngModel)]="source" required>
                   <option value="" disabled>{{ text().selectSource }}</option>
                   @for (source of directory.capabilities.preview_sources; track source.id) {
                     <option [value]="source.id">{{ source.repository }} · {{ source.authorized_ref }}</option>
                   }
                 </select>
-              </label>
-              <label>{{ text().commit }}
-                <input name="commit" [(ngModel)]="commit" pattern="[a-f0-9]{40}" maxlength="40" required />
-              </label>
-              <label>{{ text().paths }} <textarea name="paths" [(ngModel)]="paths" rows="4" required></textarea></label>
+              </div>
+              <div>
+                <label for="preview-commit">{{ text().commit }}</label>
+                <input id="preview-commit" name="commit" [(ngModel)]="commit" pattern="[a-f0-9]{40}" maxlength="40" required />
+              </div>
+              <div class="preview-paths">
+                <label for="preview-paths">{{ text().paths }}</label>
+                <textarea id="preview-paths" name="paths" [(ngModel)]="paths" rows="4" required></textarea>
+              </div>
               <button type="submit" [disabled]="state().pending || !source || !commit || !paths">{{ text().preview }}</button>
             </form>
             @if (state().preview; as preview) {

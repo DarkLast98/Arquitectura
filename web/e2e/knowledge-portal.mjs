@@ -79,6 +79,7 @@ try {
   const preview = architect.page;
   await expect(preview.getByRole("link", { name: "Previsualizar importación" })).toBeVisible();
   await preview.getByRole("link", { name: "Previsualizar importación" }).click();
+  await expect(preview.getByRole("heading", { name: "Previsualizar importación" })).toBeVisible();
   await preview.getByLabel("Fuente", { exact: true }).selectOption(id("3fc"));
   await preview.getByLabel("Commit", { exact: true }).fill("e".repeat(40));
   await preview.getByLabel("Rutas Markdown, una por línea").fill("docs/guide.md\ndocs/bad.md");

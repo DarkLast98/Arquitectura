@@ -78,7 +78,7 @@
   gap: 0.8rem;
 }
 
-.knowledge-form label:last-of-type {
+.preview-paths {
   grid-column: 1 / -1;
 }
 
