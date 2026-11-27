@@ -1,4 +1,4 @@
-<a class="skip" href="#knowledge-main">{{ text().skip }}</a>
+<a class="skip" [href]="skipTarget()" (click)="skipToContent($event)">{{ text().skip }}</a>
 <header class="knowledge-header">
   <a class="brand" href="/">AIP<span>Architecture Intelligence Platform</span></a>
   <a href="/">{{ text().catalog }}</a>

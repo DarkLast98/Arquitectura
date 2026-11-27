@@ -207,6 +207,14 @@ export class KnowledgeApp {
 
   protected signIn() { this.gateway.login(); }
   protected signOut() { this.gateway.logout(); }
+  protected skipTarget() { return location.pathname + location.search + "#knowledge-main"; }
+
+  protected skipToContent(event: Event) {
+    const main = document.getElementById("knowledge-main");
+    if (!main) return;
+    event.preventDefault();
+    main.focus();
+  }
 
   private open(patch: Partial<KnowledgeSelection>) {
     history.replaceState(null, "", this.url(patch));
