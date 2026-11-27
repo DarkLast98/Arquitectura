@@ -2,7 +2,7 @@
 
 Plataforma propia de gestión agéntica de arquitectura, desde la estrategia empresarial hasta la arquitectura de solución. Producto comercializable, inicialmente orientado al sector financiero, con un Core transversal y paquetes de conocimiento por industria y jurisdicción.
 
-**I1 validado técnicamente con Clean Architecture y arquitectura hexagonal, PR #1; fusión humana pendiente:** catálogo manual Angular → API .NET modular → PostgreSQL, con OIDC configurable, aislamiento por organización, revisión optimista y auditoría transaccional. La aprobación «aprobado, implementa el PR» cubre PLAN-I1-B v1.0; la fusión y los incrementos siguientes siguen pendientes.
+**I1 integrado en main mediante PR #1 el 2026-10-22; validación técnica histórica con Clean Architecture y arquitectura hexagonal:** catálogo manual Angular → API .NET modular → PostgreSQL, con OIDC configurable, aislamiento por organización, revisión optimista y auditoría transaccional. La aprobación «aprobado, implementa el PR» cubre PLAN-I1-B v1.0; los incrementos siguientes y cualquier despliegue requieren autorización específica.
 
 La instrucción posterior del usuario sobre Clean Architecture/hexagonal se registra en [ADR-0015](docs/decisiones/0015-clean-architecture-hexagonal.md). La validación del código refactorizado —67 pruebas correctas en exportación limpia— se recoge en [su entrega](docs/delivery/refactor-clean-hexagonal-i1.md).
 
