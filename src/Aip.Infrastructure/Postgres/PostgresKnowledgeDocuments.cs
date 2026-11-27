@@ -73,7 +73,7 @@ public sealed class PostgresKnowledgeDocuments(DbSession db) : IKnowledgeDocumen
                 'language', v.language, 'version_id', v.id, 'version_label', v.version_label,
                 'classification', access.classification, 'status', access.status,
                 'markdown', v.markdown_snapshot,
-                'source', jsonb_build_object('repository', access.repository, 'commit_sha', v.commit_sha,
+                'source', jsonb_build_object('repository', COALESCE(v.source_repository, access.repository), 'commit_sha', v.commit_sha,
                                              'path', v.path, 'sha256', v.sha256),
                 'revision', access.revision,
                 'fallback_language', CASE WHEN @language::text <> v.language THEN v.language END

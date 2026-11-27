@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate Knowledge M01 against a disposable PostgreSQL, Keycloak and browser."""
+"""Validate Knowledge against a disposable PostgreSQL, Keycloak and browser."""
 
 import argparse
 import json
@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 import time
 import uuid
+
+from knowledge_import_fixture import verify_import
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = "mcr.microsoft.com/dotnet/sdk:10.0"
@@ -24,6 +26,7 @@ TOOLS = "aip-knowledge-m01-tools:local"
 API = "aip-knowledge-m01:local"
 ISSUER = "https://keycloak:8443/realms/aip"
 ORIGIN = "https://api:7240"
+MIGRATIONS = Path("src/Aip.Infrastructure/Postgres/Migrations")
 UID, GID = os.getuid(), os.getgid()
 
 PSQL = """
@@ -56,12 +59,19 @@ def guid(suffix):
     return "00000000-0000-4000-8000-" + suffix.rjust(12, "0")
 
 
-def verify(state_root, with_preview=False):
+def verify(state_root, with_preview=False, with_import=False):
     state = state_root / "state"
     fixtures = state_root / "fixtures"
     browser = state_root / "browser"
     for directory in (state, fixtures, browser):
         directory.mkdir(mode=0o700)
+    before_import = None
+    if with_import:
+        before_import = state_root / "migrations-before-import"
+        before_import.mkdir()
+        for migration in (ROOT / MIGRATIONS).glob("*.sql"):
+            if migration.name[:3] < "008":
+                shutil.copy2(migration, before_import)
     name = "aip-kh-m01-" + uuid.uuid4().hex[:10]
     containers = []
     credentials_file = state / "secrets.json"
@@ -87,9 +97,10 @@ def verify(state_root, with_preview=False):
     def mount(source, target, readonly=False):
         return ("--mount", f"type=bind,source={source},target={target}" + (",readonly" if readonly else ""))
 
-    def tool(*args, network=None, stdin=None, check=True, quiet=False):
+    def tool(*args, network=None, stdin=None, check=True, quiet=False, migrations=None):
+        migration_mount = mount(migrations, f"/workspace/{MIGRATIONS}", readonly=True) if migrations else ()
         return docker("run", "--rm", "-i", "--network", network or name, "--user", f"{UID}:{GID}",
-                      *mount(state, "/state"), *mount(ROOT, "/workspace", readonly=True), TOOLS, *args,
+                      *mount(state, "/state"), *mount(ROOT, "/workspace", readonly=True), *migration_mount, TOOLS, *args,
                       stdin=stdin, check=check, quiet=quiet)
 
     def sql(query, *, owner=True, check=True):
@@ -102,18 +113,18 @@ def verify(state_root, with_preview=False):
         containers.append(container)
         return container
 
-    def browser_tests(*args, script="knowledge-m01.mjs"):
-        docker(
+    def browser_tests(*args, script="knowledge-m01.mjs", quiet=False):
+        return docker(
             "run", "--rm", "--network", name, "--shm-size", "256m", *mount(state, "/state", readonly=True),
             *mount(browser, "/check", readonly=True), *mount(ROOT, "/workspace", readonly=True),
             "-w", "/check", "--entrypoint", "bash", BROWSER, "-ec",
             'nss_db="$HOME/.pki/nssdb"; mkdir -p "$nss_db"; '
             'certutil -N -d "sql:$nss_db" --empty-password && '
             'certutil -A -d "sql:$nss_db" -t "C,," -n "AIP M01 CA" -i /state/tls/ca.crt && '
-            "NODE_EXTRA_CA_CERTS=/state/tls/ca.crt node \"$@\"", "aip-test", script, *args,
+            "NODE_EXTRA_CA_CERTS=/state/tls/ca.crt node \"$@\"", "aip-test", script, *args, quiet=quiet,
         )
 
-    print("Building the M01 application and isolated test tools.", flush=True)
+    print("Building the Knowledge application and isolated test tools.", flush=True)
     docker("build", "-f", "docker/Dockerfile.tools", "-t", TOOLS, ".", quiet=True)
     docker("build", "-f", "docker/Dockerfile.api", "-t", API, ".", quiet=True)
     docker("build", "-t", BROWSER, "-", stdin=f"""FROM {PLAYWRIGHT}
@@ -135,6 +146,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
     shutil.copy2(ROOT / "web/e2e/knowledge-m01.mjs", browser)
     if with_preview:
         shutil.copy2(ROOT / "web/e2e/knowledge-preview.mjs", browser)
+    if with_import:
+        shutil.copy2(ROOT / "web/e2e/knowledge-import.mjs", browser)
     docker("run", "--rm", "--user", f"{UID}:{GID}", *mount(browser, "/check"), "-w", "/check",
            NODE, "npm", "ci", "--cache", "/tmp/npm", "--no-audit", "--no-fund", quiet=True)
 
@@ -164,12 +177,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
             time.sleep(1)
         else:
             raise RuntimeError("PostgreSQL readiness deadline expired.")
-        for _ in range(2):
-            tool("python3", "scripts/docker_db_init.py")
+        tool("python3", "scripts/docker_db_init.py", migrations=before_import)
         sql(f"UPDATE identity.subjects SET issuer='{ISSUER}' WHERE issuer='https://auth.localhost:8443/realms/aip';")
         docker("run", "--rm", "--network", name, "--user", f"{UID}:{GID}",
                *mount(state, "/state", readonly=True), *mount(fixtures, "/fixtures", readonly=True),
                RUNTIME, "dotnet", "/fixtures/Aip.Knowledge.Fixture.dll")
+
+        for _ in range(2 if before_import else 1):
+            tool("python3", "scripts/docker_db_init.py")
+        if before_import:
+            assert sql("SELECT count(*) FROM knowledge.document_versions WHERE source_repository IS NULL;").stdout.strip() == "3"
 
         count = sql(
             "SELECT count(*) FROM pg_class WHERE (relnamespace='knowledge'::regnamespace "
@@ -178,7 +195,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
         assert count == "0", count
         assert sql("SELECT (rolsuper OR rolbypassrls)::text FROM pg_roles WHERE rolname=current_user;", owner=False).stdout.strip() == "false"
         assert sql("SELECT count(*) FROM audit.knowledge_events WHERE operation='snapshot_imported';").stdout.strip() == "3"
-        expected_migrations = len(list((ROOT / "src/Aip.Infrastructure/Postgres/Migrations").glob("*.sql")))
+        expected_migrations = len(list((ROOT / MIGRATIONS).glob("*.sql")))
         assert sql("SELECT count(*) FROM public.schema_migrations;").stdout.strip() == str(expected_migrations)
         print("PASS additive migrations replay, forced RLS and snapshot audit events", flush=True)
 
@@ -247,13 +264,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
                        ('{org}','{source_id}','{guid('3')}','preview',now()-interval '2 days',now()-interval '1 day');
                 """)
             tables = ("documents", "document_versions", "document_sync_runs", "document_approvals",
-                      "document_publications", "document_access_policies")
+                      "document_publications", "document_access_policies", "import_approvals", "document_sync_items",
+                      "outbox_events")
             observe = "\n".join(f"SELECT count(*) FROM knowledge.{table};" for table in tables)
             observe += "\nSELECT count(*) FROM audit.knowledge_events;"
             before = sql(observe).stdout
             browser_tests(script="knowledge-preview.mjs")
             assert sql(observe).stdout == before
             print("PASS preview leaves documents, runs, governance, ACL and audit unchanged", flush=True)
+        if with_import:
+            verify_import(sql, browser_tests, state, guid)
 
         sql(f"UPDATE knowledge.document_access_policies SET revoked_at=now() "
             f"WHERE organization_id='{guid('a')}' AND document_id='{guid('1a1')}' AND subject_id='{guid('3')}';")
@@ -273,6 +293,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--with-preview", action="store_true", help="validate the first M02 slice against a synthetic Git endpoint")
+    parser.add_argument("--with-import", action="store_true", help="validate M02 preview and governed import against synthetic Git")
     arguments = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aip-kh-m01-") as directory:
-        verify(Path(directory), with_preview=arguments.with_preview)
+        verify(Path(directory), with_preview=arguments.with_preview or arguments.with_import, with_import=arguments.with_import)

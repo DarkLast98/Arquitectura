@@ -30,6 +30,8 @@ builder.Services.AddScoped<KnowledgeDocuments>();
 builder.Services.AddScoped<IKnowledgePreviewStore, PostgresKnowledgePreviewStore>();
 builder.Services.AddScoped<IEditorialMetadataReader, MarkdownEditorialMetadataReader>();
 builder.Services.AddScoped<SynchronizationPreview>();
+builder.Services.AddScoped<IKnowledgeImportStore, PostgresKnowledgeImportStore>();
+builder.Services.AddScoped<SynchronizationImport>();
 builder.Services.AddHttpClient("KnowledgeGitHub", client => client.Timeout = Timeout.InfiniteTimeSpan)
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
     {

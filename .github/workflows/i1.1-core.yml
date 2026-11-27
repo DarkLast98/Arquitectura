@@ -15,5 +15,6 @@ jobs:
         with:
           global-json-file: global.json
       - run: python3 scripts/check-architecture.py
-      - run: dotnet restore tests/Aip.Catalog.Domain.Tests/Aip.Catalog.Domain.Tests.csproj --locked-mode
-      - run: dotnet test tests/Aip.Catalog.Domain.Tests/Aip.Catalog.Domain.Tests.csproj --no-restore --logger "console;verbosity=normal"
+      - run: dotnet restore Aip.slnx --locked-mode
+      - run: dotnet build Aip.slnx --no-restore -c Release
+      - run: dotnet test Aip.slnx --no-build --no-restore -c Release --logger "console;verbosity=normal"

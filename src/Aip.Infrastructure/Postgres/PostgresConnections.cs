@@ -5,6 +5,6 @@ namespace Aip.Infrastructure.Postgres;
 public sealed class PostgresConnections(string connectionString) : IDisposable
 {
     private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
-    internal ValueTask<NpgsqlConnection> Open() => source.OpenConnectionAsync();
+    internal ValueTask<NpgsqlConnection> Open(CancellationToken cancellation) => source.OpenConnectionAsync(cancellation);
     public void Dispose() => source.Dispose();
 }

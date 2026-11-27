@@ -46,13 +46,32 @@ public sealed class KnowledgePreviewTests
         Assert.NotEqual(first.PreviewSha256, PreviewDigest.Create(Tenant, ports.Source with { PolicyRevision = 2 }, Commit, first.Items));
     }
 
-    private sealed class PreviewPorts : IKnowledgePreviewStore, IKnowledgeGitSource, IEditorialMetadataReader
+    [Fact]
+    public async Task RetryReturnsPreviousRunWhenConcurrentImportChangesThePreview()
+    {
+        var ports = new PreviewPorts(PreviewDisposition.Duplicate);
+        var completed = new SynchronizationResult(Guid.NewGuid(), "succeeded", Commit, "synthetic", 1, 0, null);
+        var store = new ImportChecks(null, completed);
+        var service = new SynchronizationImport(new SynchronizationPreview(ports, ports, ports), store);
+        var selection = new PreviewSelection(ports.Source.Id, Commit, ["docs/a.md"]);
+        var approvedHash = PreviewDigest.Create(Tenant, ports.Source, Commit,
+            [new("docs/a.md", PreviewDisposition.New, Convert.ToHexStringLower(SHA256.HashData("synthetic"u8)), null)]);
+        var command = new ImportCommand(selection, Guid.NewGuid(), Guid.NewGuid(), approvedHash);
+
+        var retry = await service.Run(Actor, Tenant, command, "retry", CancellationToken.None);
+
+        Assert.Equal(new ImportOutcome(completed, Created: false), retry);
+        Assert.Equal(["authorize", "git", "evaluate"], ports.Calls);
+    }
+
+    private sealed class PreviewPorts(PreviewDisposition disposition = PreviewDisposition.Conflict)
+        : IKnowledgePreviewStore, IKnowledgeGitSource, IEditorialMetadataReader
     {
         public List<string> Calls { get; } = [];
         public PreviewSource Source { get; } = new(Guid.NewGuid(), "https://github.com/aip-test/demo", "refs/heads/main",
             ["docs"], null, 1, 1);
 
-        public Task<PreviewSource> Authorize(Guid actor, Guid organization, Guid sourceId)
+        public Task<PreviewSource> Authorize(Guid actor, Guid organization, Guid sourceId, SourceOperation operation, CancellationToken cancellation)
         {
             Calls.Add("authorize");
             return Task.FromResult(Source);
@@ -71,12 +90,34 @@ public sealed class KnowledgePreviewTests
         public EditorialMetadata Read(string markdown) => new("edition", "Synthetic", Actor, "guides", "1.0", "en-US", "internal", "D0");
 
         public Task<IReadOnlyList<PreviewItem>> Evaluate(Guid actor, Guid organization, PreviewSource source,
-            string commit, IReadOnlyList<PreviewCandidate> candidates)
+            string commit, IReadOnlyList<PreviewCandidate> candidates, SourceOperation operation, CancellationToken cancellation)
         {
             Calls.Add("evaluate");
-            Assert.All(candidates, candidate => Assert.Equal("KH_BATCH_EDITION_CONFLICT", candidate.Rejection));
+            if (disposition == PreviewDisposition.Conflict)
+                Assert.All(candidates, candidate => Assert.Equal("KH_BATCH_EDITION_CONFLICT", candidate.Rejection));
             return Task.FromResult<IReadOnlyList<PreviewItem>>(candidates.Select(candidate =>
-                new PreviewItem(candidate.Path, PreviewDisposition.Conflict, candidate.ContentSha256, candidate.Rejection)).ToArray());
+                new PreviewItem(candidate.Path, disposition, candidate.ContentSha256, candidate.Rejection)).ToArray());
         }
+    }
+
+    private sealed class ImportChecks(params SynchronizationResult?[] responses) : IKnowledgeImportStore
+    {
+        private readonly Queue<SynchronizationResult?> pending = new(responses);
+
+        public Task<SynchronizationResult?> Check(Guid actor, Guid organization, ImportCommand command, string requestHash,
+            CancellationToken cancellation) => Task.FromResult(pending.Dequeue());
+
+        public Task<ImportReservation> Reserve(Guid actor, Guid organization, ImportCommand command, string requestHash,
+            PreviewSource source, string canonicalPreview, IReadOnlyList<PreviewItem> items, string correlationId,
+            CancellationToken cancellation) => throw new NotSupportedException();
+
+        public Task<SynchronizationResult> Complete(Guid actor, Guid organization, Guid runId, Guid fence,
+            IReadOnlyList<PreviewCandidate> candidates, CancellationToken cancellation) => throw new NotSupportedException();
+
+        public Task RecordFailure(Guid actor, Guid organization, Guid runId, Guid fence, string errorCode,
+            CancellationToken cancellation) => throw new NotSupportedException();
+
+        public Task<SynchronizationResult> Get(Guid actor, Guid organization, Guid runId, CancellationToken cancellation)
+            => throw new NotSupportedException();
     }
 }

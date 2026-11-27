@@ -1,29 +1,24 @@
 using System.Text.Json;
 using Aip.Modules.IdentityAccess;
 using Aip.Modules.Knowledge;
+using Npgsql;
 
 namespace Aip.Infrastructure.Postgres;
 
 public sealed class PostgresKnowledgePreviewStore(PostgresConnections connections) : IKnowledgePreviewStore
 {
-    public async Task<PreviewSource> Authorize(Guid actor, Guid organization, Guid sourceId)
+    public async Task<PreviewSource> Authorize(Guid actor, Guid organization, Guid sourceId, SourceOperation operation,
+        CancellationToken cancellation)
     {
-        await using var db = new DbSession(connections);
-        var access = new OrganizationAccess(db);
-        await access.Authorize(actor, organization, write: false, adminOnly: false);
-        var found = await db.Rows<PreviewSource>(
+        var found = await Read<PreviewSource>(actor, organization, operation, cancellation,
             "SELECT to_jsonb(s)::text FROM knowledge.preview_source(@org, @source) s",
             ("org", organization), ("source", sourceId));
-        await access.Commit();
-        return found.SingleOrDefault() ?? throw Denied();
+        return found.SingleOrDefault() ?? throw Denied(operation);
     }
 
     public async Task<IReadOnlyList<PreviewItem>> Evaluate(Guid actor, Guid organization, PreviewSource source,
-        string commit, IReadOnlyList<PreviewCandidate> candidates)
+        string commit, IReadOnlyList<PreviewCandidate> candidates, SourceOperation operation, CancellationToken cancellation)
     {
-        await using var db = new DbSession(connections);
-        var access = new OrganizationAccess(db);
-        await access.Authorize(actor, organization, write: false, adminOnly: false);
         var payload = JsonSerializer.Serialize(candidates.Select(candidate => new
         {
             path = candidate.Path,
@@ -36,7 +31,7 @@ public sealed class PostgresKnowledgePreviewStore(PostgresConnections connection
             locale = candidate.Metadata?.Language,
             classification = candidate.Metadata?.Classification
         }));
-        var rows = await db.Rows<Evaluation>("""
+        var rows = await Read<Evaluation>(actor, organization, operation, cancellation, """
             WITH allowed AS MATERIALIZED (
                 SELECT * FROM knowledge.preview_source(@org, @source)
             )
@@ -50,9 +45,7 @@ public sealed class PostgresKnowledgePreviewStore(PostgresConnections connection
             )::text
             FROM allowed s
             """, ("org", organization), ("source", source.Id), ("commit", commit), ("payload", payload));
-        await access.Commit();
-
-        var evaluated = rows.SingleOrDefault() ?? throw Denied();
+        var evaluated = rows.SingleOrDefault() ?? throw Denied(operation);
         if (evaluated.Revision != source.Revision || evaluated.PolicyRevision != source.PolicyRevision
             || evaluated.Items.Any(row => row.Result is null))
             throw new PreviewFault(PreviewFailure.Conflict, "KH_PREVIEW_SOURCE_CHANGED");
@@ -67,7 +60,28 @@ public sealed class PostgresKnowledgePreviewStore(PostgresConnections connection
             }).ToArray();
     }
 
-    private static PreviewFault Denied() => new(PreviewFailure.Forbidden, "KH_PREVIEW_NOT_GRANTED");
+    private async Task<List<T>> Read<T>(Guid actor, Guid organization, SourceOperation operation,
+        CancellationToken cancellation, string sql, params (string Name, object? Value)[] parameters)
+    {
+        try
+        {
+            await using var db = new DbSession(connections, cancellation);
+            await new OrganizationAccess(db).Authorize(actor, organization, write: false, adminOnly: operation == SourceOperation.Import);
+            await db.Execute("SELECT set_config('app.knowledge_source_operation', @operation, true)",
+                ("operation", operation == SourceOperation.Import ? "import" : "preview"));
+            var rows = await db.Rows<T>(sql, parameters);
+            await db.Commit();
+            return rows;
+        }
+        catch (NpgsqlException)
+        {
+            throw new PreviewFault(PreviewFailure.Unavailable, operation == SourceOperation.Import
+                ? "KH_IMPORT_UNAVAILABLE" : "KH_PREVIEW_UNAVAILABLE");
+        }
+    }
+
+    private static PreviewFault Denied(SourceOperation operation) => new(PreviewFailure.Forbidden,
+        operation == SourceOperation.Import ? "KH_IMPORT_NOT_GRANTED" : "KH_PREVIEW_NOT_GRANTED");
 
     private sealed record Evaluation(long Revision, long PolicyRevision, EvaluationItem[] Items);
     private sealed record EvaluationItem(string Path, string? ContentSha256, string? Result);

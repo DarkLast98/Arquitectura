@@ -6,7 +6,8 @@ using NpgsqlTypes;
 
 namespace Aip.Infrastructure.Postgres;
 
-public sealed class DbSession(PostgresConnections source) : IAsyncDisposable, IOrganizationTransaction
+public sealed class DbSession(PostgresConnections source, CancellationToken cancellation = default)
+    : IAsyncDisposable, IOrganizationTransaction
 {
     internal NpgsqlConnection Connection { get; private set; } = null!;
     internal NpgsqlTransaction Transaction { get; private set; } = null!;
@@ -16,8 +17,8 @@ public sealed class DbSession(PostgresConnections source) : IAsyncDisposable, IO
     {
         if (Connection is not null) throw new InvalidOperationException("La transacción organizacional ya está abierta");
         ActorId = actor;
-        Connection = await source.Open();
-        Transaction = await Connection.BeginTransactionAsync();
+        Connection = await source.Open(cancellation);
+        Transaction = await Connection.BeginTransactionAsync(cancellation);
         await Execute("SET LOCAL TIME ZONE 'UTC'");
         await Execute("SELECT set_config('app.subject_id',@actor,true)", ("actor", actor.ToString()));
     }
@@ -33,7 +34,7 @@ public sealed class DbSession(PostgresConnections source) : IAsyncDisposable, IO
     internal async Task<int> Execute(string sql, params (string Name, object? Value)[] parameters)
     {
         await using var cmd = Command(sql, parameters);
-        try { return await cmd.ExecuteNonQueryAsync(); }
+        try { return await cmd.ExecuteNonQueryAsync(cancellation); }
         catch (PostgresException ex) when (ex.SqlState == "23505")
         {
             throw new CatalogFault(CatalogFailure.Conflict, ex.ConstraintName == "unique_active_relationship"
@@ -43,14 +44,14 @@ public sealed class DbSession(PostgresConnections source) : IAsyncDisposable, IO
     internal async Task<object?> Scalar(string sql, params (string Name, object? Value)[] parameters)
     {
         await using var cmd = Command(sql, parameters);
-        return await cmd.ExecuteScalarAsync();
+        return await cmd.ExecuteScalarAsync(cancellation);
     }
     internal async Task<List<T>> Rows<T>(string sql, params (string Name, object? Value)[] parameters)
     {
         await using var cmd = Command(sql, parameters);
-        await using var reader = await cmd.ExecuteReaderAsync();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellation);
         var rows = new List<T>();
-        while (await reader.ReadAsync()) rows.Add(JsonSerializer.Deserialize<T>(reader.GetString(0), JsonOptions)!);
+        while (await reader.ReadAsync(cancellation)) rows.Add(JsonSerializer.Deserialize<T>(reader.GetString(0), JsonOptions)!);
         return rows;
     }
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
@@ -61,7 +62,7 @@ public sealed class DbSession(PostgresConnections source) : IAsyncDisposable, IO
         await Execute("SELECT set_config('app.organization_id',@org,true)", ("org", organization.ToString()));
         OrganizationId = organization;
     }
-    public Task Commit() => Transaction.CommitAsync();
+    public Task Commit() => Transaction.CommitAsync(cancellation);
     public async ValueTask DisposeAsync()
     {
         if (Transaction is not null) await Transaction.DisposeAsync();

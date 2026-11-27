@@ -26,6 +26,11 @@ FILES = {
     "guide.md": GOOD,
     "bad.md": GOOD.replace('title: "Guía sintética"', 'title: &title "Guía sintética"'),
     "conflict.md": GOOD.replace("preview-ok", "a1").replace("000000000002", "000000000001"),
+    "newer.md": (GOOD.replace("preview-ok", "a1").replace("000000000002", "000000000001")
+                 .replace("version: 1.0", "version: 2.0").replace("Guía sintética", "Manual sintético A edición 2")),
+    "other.md": GOOD.replace("preview-ok", "preview-other"),
+    "rollback-first.md": GOOD.replace("preview-ok", "rollback-first"),
+    "rollback-second.md": GOOD.replace("preview-ok", "rollback-second"),
 }
 
 
@@ -39,6 +44,8 @@ BLOBS = {path: blob_bytes(text) for path, text in FILES.items()}
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def log_message(self, _format, *args):
         pass
 

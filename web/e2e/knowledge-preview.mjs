@@ -12,12 +12,14 @@ const selection = { source_id: id("3fc"), commit_sha: "e".repeat(40), paths: ["d
 async function login(profile) {
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto(origin + "/auth/login?returnUrl=/knowledge");
+  const sessionUrl = origin + "/api/session";
+  await page.goto(origin + "/auth/login?returnUrl=/api/session");
   await page.locator("#username").fill(profile);
   await page.locator("#password").fill(passwords[profile]);
+  const session = page.waitForResponse(sessionUrl);
   await page.locator("#kc-login").click();
-  await expect(page).toHaveURL(origin + "/knowledge");
-  const response = await context.request.get(origin + "/api/session");
+  await expect(page).toHaveURL(sessionUrl);
+  const response = await session;
   assert.equal(response.status(), 200);
   const { csrf_token } = await response.json();
   assert.ok(csrf_token);

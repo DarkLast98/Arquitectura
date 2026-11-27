@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Aip.Modules.Knowledge.Domain;
@@ -6,7 +7,8 @@ using Aip.Modules.Knowledge.Domain;
 namespace Aip.Modules.Knowledge;
 
 public enum PreviewDisposition { New, Duplicate, Conflict, Quarantined }
-public enum PreviewFailure { Invalid, Forbidden, Conflict, TooLarge, Unavailable }
+public enum PreviewFailure { Invalid, Forbidden, Conflict, TooLarge, Unavailable, Missing }
+public enum SourceOperation { Preview, Import }
 
 public sealed class PreviewFault(PreviewFailure failure, string code) : Exception(code)
 {
@@ -38,16 +40,19 @@ public sealed record PreviewSource(Guid Id, string Repository, string Authorized
 public sealed record SourceFile(string Path, string? BlobSha, byte[]? Bytes, string? Rejection);
 public sealed record EditorialMetadata(string EditorialKey, string Title, Guid Owner, string Category,
     string Version, string Language, string Classification, string Risk);
-public sealed record PreviewCandidate(string Path, string? ContentSha256, EditorialMetadata? Metadata, string? Rejection);
+public sealed record PreviewCandidate(string Path, string? ContentSha256, EditorialMetadata? Metadata, string? Rejection,
+    string? BlobSha = null, string? Markdown = null);
 public sealed record PreviewItem(string Path, PreviewDisposition Disposition, string? ContentSha256, string? ErrorCode);
 public sealed record PreviewResult(Guid SourceId, string CommitSha, string PreviewSha256,
     IReadOnlyList<PreviewItem> Items, bool CanExecute);
+internal sealed record PreparedSynchronization(PreviewSource Source, PreviewResult Result, string CanonicalPreview,
+    IReadOnlyList<PreviewCandidate> Candidates);
 
 public interface IKnowledgePreviewStore
 {
-    Task<PreviewSource> Authorize(Guid actor, Guid organization, Guid sourceId);
+    Task<PreviewSource> Authorize(Guid actor, Guid organization, Guid sourceId, SourceOperation operation, CancellationToken cancellation);
     Task<IReadOnlyList<PreviewItem>> Evaluate(Guid actor, Guid organization, PreviewSource source,
-        string commit, IReadOnlyList<PreviewCandidate> candidates);
+        string commit, IReadOnlyList<PreviewCandidate> candidates, SourceOperation operation, CancellationToken cancellation);
 }
 
 public interface IKnowledgeGitSource
@@ -65,9 +70,14 @@ public sealed class SynchronizationPreview(
 {
     private const int MaxBatchBytes = 2 * 1024 * 1024;
 
-    public async Task<PreviewResult> Run(Guid actor, Guid organization, PreviewSelection selection, CancellationToken cancellation)
+    public async Task<PreviewResult> Run(Guid actor, Guid organization, PreviewSelection selection, CancellationToken cancellation) =>
+        (await Prepare(actor, organization, selection, SourceOperation.Preview, cancellation)).Result;
+
+    internal async Task<PreparedSynchronization> Prepare(Guid actor, Guid organization, PreviewSelection selection,
+        SourceOperation operation, CancellationToken cancellation)
     {
-        var source = await store.Authorize(actor, organization, selection.SourceId);
+        cancellation.ThrowIfCancellationRequested();
+        var source = await store.Authorize(actor, organization, selection.SourceId, operation, cancellation);
         if (selection.Paths.Any(path => !source.AllowedPrefixes.Any(prefix =>
                 GitDocument.IsRelativePath(prefix) && path.StartsWith(prefix + "/", StringComparison.Ordinal))))
             throw new PreviewFault(PreviewFailure.Forbidden, "KH_PREVIEW_PATH_DENIED");
@@ -88,10 +98,11 @@ public sealed class SynchronizationPreview(
         var reviewed = FlagBatchConflicts(files.Select(Inspect).ToArray());
         cancellation.ThrowIfCancellationRequested();
         // Recheck the grant and source revisions with a fresh database transaction after reading Git.
-        var items = await store.Evaluate(actor, organization, source, selection.CommitSha, reviewed);
-        var digest = PreviewDigest.Create(organization, source, selection.CommitSha, items);
-        return new(source.Id, selection.CommitSha, digest, items,
+        var items = await store.Evaluate(actor, organization, source, selection.CommitSha, reviewed, operation, cancellation);
+        var canonical = PreviewDigest.Canonical(organization, source, selection.CommitSha, items);
+        var result = new PreviewResult(source.Id, selection.CommitSha, PreviewDigest.Hash(canonical), items,
             items.All(item => item.Disposition is PreviewDisposition.New or PreviewDisposition.Duplicate));
+        return new(source, result, canonical, reviewed);
     }
 
     private PreviewCandidate Inspect(SourceFile file)
@@ -102,7 +113,9 @@ public sealed class SynchronizationPreview(
         try { content = GitDocument.Verify(file.BlobSha, file.Bytes); }
         catch (KnowledgeValidationException) { return new(file.Path, null, null, "KH_FILE_INTEGRITY_INVALID"); }
         var editorial = metadata.Read(content.Markdown);
-        return new(file.Path, content.Sha256, editorial, editorial is null ? "KH_METADATA_INVALID" : null);
+        return editorial is null
+            ? new(file.Path, content.Sha256, null, "KH_METADATA_INVALID")
+            : new(file.Path, content.Sha256, editorial, null, file.BlobSha, content.Markdown);
     }
 
     private static PreviewCandidate[] FlagBatchConflicts(PreviewCandidate[] candidates)
@@ -128,7 +141,13 @@ public sealed class SynchronizationPreview(
 
 public static class PreviewDigest
 {
-    public static string Create(Guid organization, PreviewSource source, string commit, IEnumerable<PreviewItem> items)
+    public static string Create(Guid organization, PreviewSource source, string commit, IEnumerable<PreviewItem> items) =>
+        Hash(Canonical(organization, source, commit, items));
+
+    internal static string Hash(string canonical) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+
+    internal static string Canonical(Guid organization, PreviewSource source, string commit, IEnumerable<PreviewItem> items)
     {
         // This representation binds approvals; it is distinct from the HTTP response.
         using var canonical = new MemoryStream();
@@ -152,7 +171,7 @@ public static class PreviewDigest
             json.WriteNumber("source_revision", source.Revision);
             json.WriteEndObject();
         }
-        return Convert.ToHexStringLower(SHA256.HashData(canonical.ToArray()));
+        return Encoding.UTF8.GetString(canonical.ToArray());
     }
 
     public static string Name(PreviewDisposition disposition) => disposition.ToString().ToLowerInvariant();
