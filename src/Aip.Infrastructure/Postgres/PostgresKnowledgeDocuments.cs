@@ -15,13 +15,16 @@ public sealed class PostgresKnowledgeDocuments(DbSession db) : IKnowledgeDocumen
     {
         await SelectView(query.Options.View);
         var pages = await db.Rows<DocumentPage>($$"""
-            WITH matches AS (
+            WITH listing_categories AS MATERIALIZED (
+                SELECT id FROM knowledge.visible_categories(@organization) WHERE @kind::text IS NOT NULL AND slug=@kind
+            ), matches AS (
                 SELECT v.document_id AS id, v.title, access.category_id, v.language,
                        v.id AS version_id, v.version_label, access.classification, access.status, v.imported_at
                 {{VisibleVersions}}
                   AND (@language::text IS NULL OR v.language = @language)
                   AND (@category::uuid IS NULL OR access.category_id = @category)
                   AND (@collection::uuid IS NULL OR @collection = ANY(access.collection_ids))
+                  AND (@kind::text IS NULL OR access.category_id IN (SELECT id FROM listing_categories))
                   AND (@search::text IS NULL OR v.search_text @@ plainto_tsquery('pg_catalog.simple', @search))
             ), documents AS (
                 SELECT DISTINCT ON (id) id, title, category_id, language, version_id, version_label, classification, status
@@ -36,6 +39,7 @@ public sealed class PostgresKnowledgeDocuments(DbSession db) : IKnowledgeDocumen
             )::text
             """, ("organization", db.OrganizationId), ("language", query.Options.Language),
             ("category", query.CategoryId), ("collection", query.CollectionId), ("search", query.Search),
+            ("kind", query.Listing switch { KnowledgeListing.Decisions => "adr", KnowledgeListing.Agents => "agents", _ => null }),
             ("limit", query.Limit), ("offset", query.Offset));
         return pages.Single();
     }

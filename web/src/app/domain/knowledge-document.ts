@@ -1,10 +1,55 @@
 export interface KnowledgeDocument {
   id: string;
+  categoryId: string;
+  versionId: string;
   title: string;
   language: "es-CO" | "en-US";
   version: string;
   classification: "internal" | "confidential" | "restricted";
   status: string;
+}
+
+export type KnowledgeListing = "documents" | "decisions" | "agents";
+export type KnowledgeSection = KnowledgeListing | "preview" | "audit";
+export type KnowledgeLocale = "es-CO" | "en-US";
+export type KnowledgeView = "published" | "management";
+export interface KnowledgeSelection {
+  organization?: string;
+  section: KnowledgeSection;
+  document?: string;
+  version?: string;
+  search: string;
+  category: string;
+  collection: string;
+  offset: number;
+  locale: KnowledgeLocale;
+  view: KnowledgeView;
+}
+export interface KnowledgeCategory { id: string; parent_id: string | null; slug: string; label: string }
+export interface KnowledgeCollection { id: string; slug: string; label: string }
+export interface KnowledgeReference { relation_type: string; target_kind: "document_version" | "catalog_entity"; target_id: string }
+export interface KnowledgeCapabilities {
+  audit: boolean;
+  preview_sources: { id: string; repository: string; authorized_ref: string }[];
+}
+export interface KnowledgeAuditEvent {
+  id: string;
+  actor_id: string;
+  operation: string;
+  resource_kind: string;
+  resource_id: string;
+  correlation_id: string;
+  occurred_at: string;
+  changed_fields: string[];
+}
+export interface KnowledgePreviewRequest { source_id: string; commit_sha: string; paths: string[] }
+export interface KnowledgePreview {
+  source_id: string;
+  commit_sha: string;
+  preview_sha256: string;
+  can_execute: boolean;
+  correlation_id: string;
+  items: { path: string; disposition: string; content_sha256: string | null; error_code: string | null }[];
 }
 
 export interface KnowledgeDetail extends KnowledgeDocument {
@@ -16,9 +61,42 @@ export interface KnowledgeDetail extends KnowledgeDocument {
   revision: number;
 }
 
+export interface DiagramEdge { from: string; to: string; label: string }
 export interface MarkdownBlock {
-  kind: "heading" | "paragraph" | "code";
+  kind: "heading" | "paragraph" | "code" | "diagram";
   text: string;
+  edges?: DiagramEdge[];
+}
+
+// Interpret a small Mermaid subset as text nodes and edges. No renderer executes the source.
+export function diagramEdges(source: string): DiagramEdge[] | null {
+  if (source.length > 4096 || /[<{}@#&%\\/\u0000-\u0008]/.test(source)) return null;
+  const [header, ...lines] = source.split("\n").map(line => line.trim()).filter(Boolean);
+  const sequence = header === "sequenceDiagram";
+  if ((!sequence && !/^flowchart (TD|TB|LR|RL|BT)$/.test(header ?? "")) || lines.length > 32) return null;
+  const nodes = new Map<string, string>();
+  const edges: DiagramEdge[] = [];
+  const participant = /^participant ([A-Za-z][\w-]{0,31})(?: as ([\p{L}\p{N} .,()_-]{1,60}))?$/u;
+  const sequenceLine = /^([A-Za-z][\w-]{0,31})\s*(?:->>|-->>)\s*([A-Za-z][\w-]{0,31})\s*:\s*([\p{L}\p{N} .,()_-]{1,100})$/u;
+  const flow = /^([A-Za-z][\w-]{0,31})(?:\[([\p{L}\p{N} .,()_-]{1,60})\])?\s*-->\s*([A-Za-z][\w-]{0,31})(?:\[([\p{L}\p{N} .,()_-]{1,60})\])?$/u;
+  for (const line of lines) {
+    const declared = sequence ? participant.exec(line) : null;
+    if (declared) {
+      nodes.set(declared[1], declared[2] ?? declared[1]);
+      continue;
+    }
+    const match = (sequence ? sequenceLine : flow).exec(line);
+    if (!match) return null;
+    if (sequence) {
+      edges.push({ from: match[1], to: match[2], label: match[3] });
+    } else {
+      if (match[2]) nodes.set(match[1], match[2]);
+      if (match[4]) nodes.set(match[3], match[4]);
+      edges.push({ from: match[1], to: match[3], label: "" });
+    }
+  }
+  if (!edges.length || new Set(edges.flatMap(edge => [edge.from, edge.to])).size > 24) return null;
+  return edges.map(edge => ({ ...edge, from: nodes.get(edge.from) ?? edge.from, to: nodes.get(edge.to) ?? edge.to }));
 }
 
 // Only these blocks are rendered. Their contents are always interpolated as text.
@@ -26,6 +104,7 @@ export function markdownBlocks(markdown: string): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = [];
   let paragraph: string[] = [];
   let code: string[] | null = null;
+  let diagram = false;
   const flush = () => {
     if (paragraph.length > 0) blocks.push({ kind: "paragraph", text: paragraph.join("\n") });
     paragraph = [];
@@ -33,7 +112,9 @@ export function markdownBlocks(markdown: string): MarkdownBlock[] {
   for (const line of markdown.split(/\r\n|\n|\r/)) {
     if (code !== null) {
       if (/^```\s*$/.test(line)) {
-        blocks.push({ kind: "code", text: code.join("\n") });
+        const text = code.join("\n");
+        const edges = diagram ? diagramEdges(text) : null;
+        blocks.push(edges ? { kind: "diagram", text, edges } : { kind: "code", text });
         code = null;
       } else {
         code.push(line);
@@ -44,6 +125,7 @@ export function markdownBlocks(markdown: string): MarkdownBlock[] {
     if (line.startsWith("```")) {
       flush();
       code = [];
+      diagram = line.trim() === "```mermaid";
     } else if (heading) {
       flush();
       blocks.push({ kind: "heading", text: heading[1] });

@@ -12,18 +12,15 @@ public static class KnowledgeEndpoints
     public static void MapKnowledge(this WebApplication app)
     {
         var knowledge = app.MapGroup("/api/v1/organizations/{organizationId}/knowledge").RequireAuthorization();
-        knowledge.MapGet("/documents", async (string organizationId, HttpContext context, KnowledgeDocuments service) =>
-        {
-            var query = context.Request.Query;
-            var options = Options(query);
-            var search = Value(query, "q")?.Trim();
-            if (search is { Length: > 128 } || search?.Any(char.IsControl) == true)
-                throw Invalid("q");
-            var parameters = new DocumentQuery(options, Number(query, "limit", 20, 1, 100),
-                Number(query, "offset", 0, 0, 10000), string.IsNullOrEmpty(search) ? null : search,
-                OptionalId(query, "category_id"), OptionalId(query, "collection_id"));
-            return Results.Ok(await service.List(Actor(context), Id(organizationId, "organizationId"), parameters));
-        });
+        knowledge.MapGet("/documents", List(KnowledgeListing.Documents));
+        knowledge.MapGet("/decisions", List(KnowledgeListing.Decisions));
+        knowledge.MapGet("/agents", List(KnowledgeListing.Agents));
+        knowledge.MapGet("/categories", async (string organizationId, HttpContext context, KnowledgeNavigation navigation) =>
+            Results.Ok(await navigation.Categories(Actor(context), Id(organizationId, "organizationId"), Directory(context.Request.Query))));
+        knowledge.MapGet("/collections", async (string organizationId, HttpContext context, KnowledgeNavigation navigation) =>
+            Results.Ok(await navigation.Collections(Actor(context), Id(organizationId, "organizationId"), Directory(context.Request.Query))));
+        knowledge.MapGet("/capabilities", async (string organizationId, HttpContext context, KnowledgeNavigation navigation) =>
+            Results.Ok(await navigation.PortalAccess(Actor(context), Id(organizationId, "organizationId"))));
         knowledge.MapGet("/documents/{id}", (string organizationId, string id, HttpContext context, KnowledgeDocuments service) =>
             ReadDocument(organizationId, id, null, context, service));
         knowledge.MapGet("/documents/{id}/versions/{versionId}",
@@ -44,6 +41,22 @@ public static class KnowledgeEndpoints
             return Results.Ok(page ?? throw Missing());
         });
     }
+
+    private static Delegate List(KnowledgeListing listing) => async (string organizationId, HttpContext context, KnowledgeDocuments service) =>
+    {
+        var query = context.Request.Query;
+        var search = Value(query, "q")?.Trim();
+        if (search is { Length: > 128 } || search?.Any(char.IsControl) == true)
+            throw Invalid("q");
+        var bounds = Directory(query);
+        var parameters = new DocumentQuery(bounds.Options, bounds.Limit, bounds.Offset,
+            string.IsNullOrEmpty(search) ? null : search, OptionalId(query, "category_id"),
+            listing == KnowledgeListing.Documents ? OptionalId(query, "collection_id") : null, listing);
+        return Results.Ok(await service.List(Actor(context), Id(organizationId, "organizationId"), parameters));
+    };
+
+    private static KnowledgeNavigationQuery Directory(IQueryCollection query) =>
+        new(Options(query), Number(query, "limit", 20, 1, 100), Number(query, "offset", 0, 0, 10000));
 
     private static async Task<IResult> ReadDocument(string organizationId, string id, Guid? versionId,
         HttpContext context, KnowledgeDocuments service)

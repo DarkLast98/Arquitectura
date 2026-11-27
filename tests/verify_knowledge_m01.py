@@ -14,6 +14,8 @@ import uuid
 
 from knowledge_import_fixture import verify_import
 from knowledge_governance_fixture import verify_governance
+from knowledge_portal_fixture import verify_portal
+from knowledge_recovery_fixture import verify_recovery
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = "mcr.microsoft.com/dotnet/sdk:10.0"
@@ -33,10 +35,10 @@ UID, GID = os.getuid(), os.getgid()
 PSQL = """
 import json, os, subprocess, sys
 from pathlib import Path
-user, key = sys.argv[1:]
+user, key, host = sys.argv[1:]
 password = json.loads(Path('/state/secrets.json').read_text())[key]
 result = subprocess.run(['psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-h',
-                         'postgres', '-d', 'aip_i1', '-U', user],
+                         host, '-d', 'aip_i1', '-U', user],
                         env=dict(os.environ, PGPASSWORD=password))
 sys.exit(result.returncode)
 """
@@ -60,7 +62,7 @@ def guid(suffix):
     return "00000000-0000-4000-8000-" + suffix.rjust(12, "0")
 
 
-def verify(state_root, with_preview=False, with_import=False, with_governance=False):
+def verify(state_root, with_preview=False, with_import=False, with_governance=False, with_portal=False, with_recovery=False):
     state = state_root / "state"
     fixtures = state_root / "fixtures"
     browser = state_root / "browser"
@@ -104,15 +106,39 @@ def verify(state_root, with_preview=False, with_import=False, with_governance=Fa
                       *mount(state, "/state"), *mount(ROOT, "/workspace", readonly=True), *migration_mount, TOOLS, *args,
                       stdin=stdin, check=check, quiet=quiet)
 
-    def sql(query, *, owner=True, check=True):
+    def sql(query, *, owner=True, check=True, host="postgres"):
         user, key = ("aip_owner", "owner_password") if owner else ("aip_i1_app", "app_password")
-        return tool("python3", "-c", PSQL, user, key, stdin=query, check=check, quiet=True)
+        return tool("python3", "-c", PSQL, user, key, host, stdin=query, check=check, quiet=True)
 
     def start(service, *args):
         container = f"{name}-{service}"
         docker("run", "--rm", "-d", "--name", container, "--network", name, "--network-alias", service, *args, quiet=True)
         containers.append(container)
         return container
+
+    def wait_postgres(container):
+        for _ in range(60):
+            if docker("exec", container, "pg_isready", "-h", "127.0.0.1", "-U", "aip_owner",
+                      check=False, quiet=True).returncode == 0:
+                return
+            time.sleep(1)
+        raise RuntimeError("PostgreSQL readiness deadline expired.")
+
+    def start_postgres():
+        storage = ("--tmpfs", "/var/lib/postgresql/data:rw,mode=0700")
+        if with_recovery:
+            data = state_root / "persistent-postgres"
+            data.mkdir(mode=0o700, exist_ok=True)
+            storage = ("--user", f"{UID}:{GID}", *mount(data, "/var/lib/postgresql/data"))
+        return start("postgres", *storage, *mount(state, "/state", readonly=True), "-e", "POSTGRES_USER=aip_owner",
+                     "-e", "POSTGRES_PASSWORD_FILE=/state/postgres-owner-password", POSTGRES)
+
+    def restart_postgres(container):
+        docker("stop", container, quiet=True)
+        containers.remove(container)
+        current = start_postgres()
+        wait_postgres(current)
+        return current
 
     def browser_tests(*args, script="knowledge-m01.mjs", quiet=False):
         return docker(
@@ -151,6 +177,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
         shutil.copy2(ROOT / "web/e2e/knowledge-import.mjs", browser)
     if with_governance:
         shutil.copy2(ROOT / "web/e2e/knowledge-governance.mjs", browser)
+    if with_portal:
+        shutil.copy2(ROOT / "web/e2e/knowledge-portal.mjs", browser)
     docker("run", "--rm", "--user", f"{UID}:{GID}", *mount(browser, "/check"), "-w", "/check",
            NODE, "npm", "ci", "--cache", "/tmp/npm", "--no-audit", "--no-fund", quiet=True)
 
@@ -160,9 +188,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
         for path in (state / "appsettings.json", state / "realms/aip-realm.json"):
             path.write_text(path.read_text().replace("https://localhost:7240", ORIGIN)
                             .replace("https://auth.localhost:8443/realms/aip", ISSUER))
-        postgres = start("postgres", "--tmpfs", "/var/lib/postgresql/data:rw,mode=0700",
-                         *mount(state, "/state", readonly=True), "-e", "POSTGRES_USER=aip_owner",
-                         "-e", "POSTGRES_PASSWORD_FILE=/state/postgres-owner-password", POSTGRES)
+        postgres = start_postgres()
         start(
             "keycloak", "--user", f"{UID}:0", "--tmpfs", f"/opt/keycloak/data:rw,uid={UID},gid=0,mode=0770",
             *mount(state, "/state", readonly=True), "-e", "KC_BOOTSTRAP_ADMIN_USERNAME=bootstrap-admin",
@@ -173,13 +199,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
             "--https-certificate-file=/state/tls/server.crt --https-certificate-key-file=/state/tls/server.key "
             "--hostname=https://keycloak:8443 --http-enabled=false",
         )
-        for _ in range(60):
-            if docker("exec", postgres, "pg_isready", "-h", "127.0.0.1", "-U", "aip_owner",
-                      check=False, quiet=True).returncode == 0:
-                break
-            time.sleep(1)
-        else:
-            raise RuntimeError("PostgreSQL readiness deadline expired.")
+        wait_postgres(postgres)
         tool("python3", "scripts/docker_db_init.py", migrations=before_import)
         sql(f"UPDATE identity.subjects SET issuer='{ISSUER}' WHERE issuer='https://auth.localhost:8443/realms/aip';")
         docker("run", "--rm", "--network", name, "--user", f"{UID}:{GID}",
@@ -288,6 +308,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
         browser_tests("--revoked")
         if with_governance:
             verify_governance(sql, browser_tests, state, guid)
+        if with_portal:
+            verify_portal(sql, browser_tests, guid)
+        if with_recovery:
+            verify_recovery(sql, start, restart_postgres, wait_postgres, postgres, state, guid)
     except Exception:
         for container in containers:
             logs = docker("logs", "--tail", "25", container, quiet=True, check=False)
@@ -304,8 +328,12 @@ if __name__ == "__main__":
     parser.add_argument("--with-preview", action="store_true", help="validate the first M02 slice against a synthetic Git endpoint")
     parser.add_argument("--with-import", action="store_true", help="validate M02 preview and governed import against synthetic Git")
     parser.add_argument("--with-governance", action="store_true", help="validate M03 review, approval, publication, audit and references")
+    parser.add_argument("--with-portal", action="store_true", help="validate M04 navigation, documents, previews and audit in Chromium")
+    parser.add_argument("--with-recovery", action="store_true", help="validate GATE-02 PostgreSQL restart and restore with synthetic data")
     arguments = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aip-kh-m01-") as directory:
-        with_import = arguments.with_import or arguments.with_governance
+        with_portal = arguments.with_portal or arguments.with_recovery
+        with_governance = arguments.with_governance or with_portal
+        with_import = arguments.with_import or with_governance
         verify(Path(directory), with_preview=arguments.with_preview or with_import, with_import=with_import,
-               with_governance=arguments.with_governance)
+               with_governance=with_governance, with_portal=with_portal, with_recovery=arguments.with_recovery)

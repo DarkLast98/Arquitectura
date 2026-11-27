@@ -30,20 +30,33 @@
     }
   </section>
 
+  @if (state().organization && !selection().document) {
+    <nav class="knowledge-nav" [attr.aria-label]="text().sections">
+      @for (section of navigation(); track section) {
+        <a [href]="url({section, search: '', category: '', collection: '', offset: 0})"
+           [attr.aria-current]="selection().section === section ? 'page' : null">{{ text()[section] }}</a>
+      }
+    </nav>
+  }
+
   @if (state().error; as error) {
     <div class="message error" role="alert">
       {{ errorMessage() }}
       @if (error.correlation) { <span>{{ text().reference }} {{ error.correlation }}</span> }
+      @if (state().session?.username && (error.status === 0 || error.status === 503)) {
+        <button type="button" (click)="retry()">{{ text().retry }}</button>
+      }
     </div>
   }
 
   @if (state().pending) {
     <p role="status">{{ text().loading }}</p>
-  } @else if (!state().session?.username) {
+  }
+  @if (!state().session?.username && !state().pending) {
     <button type="button" (click)="signIn()">{{ text().signin }}</button>
   } @else if (state().document; as document) {
     <article class="panel document">
-      <a [href]="url(state().organization!.id)">{{ text().documents }}</a>
+      <a [href]="url({document: undefined, version: undefined})">{{ text()[selection().section] }}</a>
       <h2 class="document-title" [attr.lang]="document.language">{{ document.title }}</h2>
       <dl class="provenance">
         <div><dt>{{ text().version }}</dt><dd>{{ document.version }}</dd></div>
@@ -51,7 +64,7 @@
         <div><dt>{{ text().language }}</dt><dd>{{ document.language }}</dd></div>
         <div><dt>{{ text().classification }}</dt><dd>{{ text()[document.classification] }}</dd></div>
       </dl>
-      <p>{{ text().published }}</p>
+      <p>{{ status(document.status) }}</p>
       <section [attr.aria-label]="text().provenance">
         <h3>{{ text().provenance }}</h3>
         <dl class="provenance">
@@ -66,37 +79,205 @@
           @switch (block.kind) {
             @case ("heading") { <h3>{{ block.text }}</h3> }
             @case ("code") { <pre><code>{{ block.text }}</code></pre> }
+            @case ("diagram") {
+              <figure class="knowledge-diagram">
+                <figcaption>{{ text().diagram }}</figcaption>
+                <ol>
+                  @for (edge of block.edges; track $index) {
+                    <li><span>{{ edge.from }}</span> <span>→</span> <span>{{ edge.to }}</span>
+                        @if (edge.label) { <small>{{ edge.label }}</small> }</li>
+                  }
+                </ol>
+                <details><summary>{{ text().diagramText }}</summary><pre><code>{{ block.text }}</code></pre></details>
+              </figure>
+            }
             @case ("paragraph") { <p>{{ block.text }}</p> }
           }
         }
       </section>
-    </article>
-  } @else if (state().organization; as organization) {
-    <section class="panel">
-      <h2>{{ text().documents }}</h2>
-      <form class="search" (ngSubmit)="submit()">
-        <label>{{ text().search }} <input type="search" name="search" [(ngModel)]="search" maxlength="128" /></label>
-        <button type="submit">{{ text().submit }}</button>
-      </form>
-      @if (state().page; as result) {
-        <ul class="document-list">
-          @for (document of result.items; track document.id) {
-            <li><a [href]="url(organization.id, document.id)" [attr.lang]="document.language">{{ document.title }}</a></li>
+      @if (state().versions; as versions) {
+        <section class="detail-section" aria-labelledby="history-title">
+          <h3 id="history-title">{{ text().history }}</h3>
+          <ul class="document-list">
+            @for (edition of versions.items; track edition.versionId) {
+              <li><a [href]="url({version: edition.versionId})" [attr.aria-current]="edition.versionId === document.versionId ? 'page' : null">
+                {{ edition.version }} · {{ edition.language }} · {{ status(edition.status) }}
+              </a></li>
+            }
+          </ul>
+          @if (versions.offset || versions.total > versions.limit) {
+            <div class="pagination">
+              <button type="button" [disabled]="versions.offset === 0 || state().pending"
+                      (click)="history(versions.offset - versions.limit)">{{ text().previous }}</button>
+              <button type="button" [disabled]="versions.offset + versions.limit >= versions.total || versions.offset + versions.limit > 10000 || state().pending"
+                      (click)="history(versions.offset + versions.limit)">{{ text().next }}</button>
+            </div>
           }
-        </ul>
-        @if (!result.items.length) { <p role="status">{{ text().empty }}</p> }
-        @if (result.offset > 0 || result.total > result.limit) {
-          <div class="pagination">
-            <button type="button" [disabled]="result.offset === 0" (click)="page(result.offset - result.limit)">
-              {{ text().previous }}
-            </button>
-            <button type="button" [disabled]="result.offset + result.limit >= result.total || result.offset + result.limit > 10000"
-                    (click)="page(result.offset + result.limit)">{{ text().next }}</button>
-          </div>
+          @if (versions.items.length > 1) {
+            <label>{{ text().compare }}
+              <select (change)="compare($any($event.target).value)">
+                <option value="">{{ text().choose }}</option>
+                @for (edition of versions.items; track edition.versionId) {
+                  @if (edition.versionId !== document.versionId) {
+                    <option [value]="edition.versionId">{{ edition.version }} · {{ edition.language }}</option>
+                  }
+                }
+              </select>
+            </label>
+          }
+          @if (state().comparison; as comparison) {
+            <section aria-labelledby="comparison-title">
+              <h4 id="comparison-title">{{ text().comparison }}</h4>
+              <div class="comparison">
+                <div><strong>{{ document.version }}</strong><pre [attr.lang]="document.language">{{ document.markdown }}</pre></div>
+                <div><strong>{{ comparison.version }}</strong><pre [attr.lang]="comparison.language">{{ comparison.markdown }}</pre></div>
+              </div>
+            </section>
+          }
+        </section>
+      }
+      @if (state().references; as references) {
+        @if (references.total) {
+          <section class="detail-section" aria-labelledby="references-title">
+            <h3 id="references-title">{{ text().references }}</h3>
+            <ul class="document-list">
+              @for (reference of references.items; track reference.relation_type + reference.target_id) {
+                <li>{{ reference.relation_type }} · <code>{{ reference.target_id }}</code></li>
+              }
+            </ul>
+            @if (references.offset || references.total > references.limit) {
+              <div class="pagination">
+                <button type="button" [disabled]="references.offset === 0 || state().pending"
+                        (click)="referencePage(references.offset - references.limit)">{{ text().previous }}</button>
+                <button type="button" [disabled]="references.offset + references.limit >= references.total || references.offset + references.limit > 10000 || state().pending"
+                        (click)="referencePage(references.offset + references.limit)">{{ text().next }}</button>
+              </div>
+            }
+          </section>
         }
       }
-    </section>
-  } @else if (!state().error) {
+    </article>
+  } @else if (state().organization && state().directory; as directory) {
+    @switch (selection().section) {
+      @case ("preview") {
+        <section class="panel">
+          <h2>{{ text().preview }}</h2>
+          @if (directory.capabilities.preview_sources.length) {
+            <form class="knowledge-form" (ngSubmit)="preview()">
+              <label>{{ text().source }}
+                <select name="source" [(ngModel)]="source" required>
+                  <option value="" disabled>{{ text().selectSource }}</option>
+                  @for (source of directory.capabilities.preview_sources; track source.id) {
+                    <option [value]="source.id">{{ source.repository }} · {{ source.authorized_ref }}</option>
+                  }
+                </select>
+              </label>
+              <label>{{ text().commit }}
+                <input name="commit" [(ngModel)]="commit" pattern="[a-f0-9]{40}" maxlength="40" required />
+              </label>
+              <label>{{ text().paths }} <textarea name="paths" [(ngModel)]="paths" rows="4" required></textarea></label>
+              <button type="submit" [disabled]="state().pending || !source || !commit || !paths">{{ text().preview }}</button>
+            </form>
+            @if (state().preview; as preview) {
+              <section class="detail-section" aria-labelledby="preview-digest">
+                <p role="status">{{ preview.can_execute ? text().ready : text().attention }}</p>
+                <h3 id="preview-digest">{{ text().digest }}</h3>
+                <p><code>{{ preview.preview_sha256 }}</code></p>
+                <ul class="result-list">
+                  @for (item of preview.items; track item.path) {
+                    <li><code>{{ item.path }}</code> · {{ status(item.disposition) }}
+                        @if (item.content_sha256) { <code>{{ item.content_sha256 }}</code> }
+                        @if (item.error_code) { <code>{{ item.error_code }}</code> }</li>
+                  }
+                </ul>
+              </section>
+            }
+          } @else {
+            <p>{{ text().denied }}</p>
+          }
+        </section>
+      }
+      @case ("audit") {
+        <section class="panel">
+          <h2>{{ text().audit }}</h2>
+          <form class="search" (ngSubmit)="submit()">
+            <label>{{ text().activity }} <input type="search" name="operation" [(ngModel)]="search" maxlength="128" /></label>
+            <button type="submit" [disabled]="state().pending">{{ text().submit }}</button>
+          </form>
+          @if (state().audit; as result) {
+            <ul class="result-list">
+              @for (event of result.items; track event.id) {
+                <li><strong>{{ event.operation }}</strong> <time [attr.datetime]="event.occurred_at">{{ date(event.occurred_at) }}</time>
+                  <dl class="provenance">
+                    <div><dt>{{ text().actor }}</dt><dd><code>{{ event.actor_id }}</code></dd></div>
+                    <div><dt>{{ text().resource }}</dt><dd><code>{{ event.resource_id }}</code></dd></div>
+                    <div><dt>{{ text().reference }}</dt><dd><code>{{ event.correlation_id }}</code></dd></div>
+                  </dl>
+                </li>
+              }
+            </ul>
+            @if (!result.items.length) { <p role="status">{{ text().auditEmpty }}</p> }
+            @if (result.offset || result.total > result.limit) {
+              <div class="pagination">
+                <button type="button" [disabled]="result.offset === 0 || state().pending"
+                        (click)="page(result.offset - result.limit)">{{ text().previous }}</button>
+                <button type="button" [disabled]="result.offset + result.limit >= result.total || result.offset + result.limit > 10000 || state().pending"
+                        (click)="page(result.offset + result.limit)">{{ text().next }}</button>
+              </div>
+            }
+          }
+        </section>
+      }
+      @default {
+        <section class="panel">
+          <h2>{{ text()[selection().section] }}</h2>
+          <form class="knowledge-filters" (ngSubmit)="submit()">
+            <label>{{ text().search }} <input type="search" name="search" [(ngModel)]="search" maxlength="128" /></label>
+            <label>{{ text().category }}
+              <select name="category" [(ngModel)]="category">
+                <option value="">{{ text().all }}</option>
+                @for (item of categories(); track item.id) { <option [value]="item.id">{{ item.label }}</option> }
+              </select>
+            </label>
+            @if (selection().section === "documents") {
+              <label>{{ text().collection }}
+                <select name="collection" [(ngModel)]="collection">
+                  <option value="">{{ text().all }}</option>
+                  @for (item of directory.collections; track item.id) { <option [value]="item.id">{{ item.label }}</option> }
+                </select>
+              </label>
+            }
+            <label>{{ text().view }}
+              <select name="view" [ngModel]="selection().view" (ngModelChange)="changeView($event)">
+                <option value="published">{{ text().published }}</option>
+                <option value="management">{{ text().management }}</option>
+              </select>
+            </label>
+            <button type="submit" [disabled]="state().pending">{{ text().submit }}</button>
+          </form>
+          @if (state().page; as result) {
+            <ul class="catalog-documents">
+              @for (document of result.items; track document.id) {
+                <li>
+                  <a [href]="url({document: document.id, version: undefined})" [attr.lang]="document.language">{{ document.title }}</a>
+                  <span>{{ document.version }} · {{ document.language }} · {{ status(document.status) }}</span>
+                </li>
+              }
+            </ul>
+            @if (!result.items.length) { <p role="status">{{ text().empty }}</p> }
+            @if (result.offset || result.total > result.limit) {
+              <div class="pagination">
+                <button type="button" [disabled]="result.offset === 0"
+                        (click)="page(result.offset - result.limit)">{{ text().previous }}</button>
+                <button type="button" [disabled]="result.offset + result.limit >= result.total || result.offset + result.limit > 10000"
+                        (click)="page(result.offset + result.limit)">{{ text().next }}</button>
+              </div>
+            }
+          }
+        </section>
+      }
+    }
+  } @else if (!state().error && !state().pending) {
     <p>{{ text().empty }}</p>
   }
 </main>

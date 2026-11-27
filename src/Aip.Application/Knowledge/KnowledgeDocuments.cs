@@ -7,7 +7,7 @@ public enum KnowledgeView { Published, Management }
 
 public sealed record DocumentReadOptions(KnowledgeView View, string? Language);
 public sealed record DocumentQuery(DocumentReadOptions Options, int Limit, int Offset, string? Search,
-    Guid? CategoryId, Guid? CollectionId);
+    Guid? CategoryId, Guid? CollectionId, KnowledgeListing Listing = KnowledgeListing.Documents);
 
 public record DocumentSummary(Guid Id, string Title, Guid CategoryId, string Language, Guid VersionId,
     string VersionLabel, string Classification, string Status);

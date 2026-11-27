@@ -29,6 +29,8 @@ builder.Services.AddScoped<IKnowledgeDocuments, PostgresKnowledgeDocuments>();
 builder.Services.AddScoped<KnowledgeDocuments>();
 builder.Services.AddScoped<IKnowledgeGovernance, PostgresKnowledgeGovernance>();
 builder.Services.AddScoped<KnowledgeGovernance>();
+builder.Services.AddScoped<IKnowledgeNavigation, PostgresKnowledgeNavigation>();
+builder.Services.AddScoped<KnowledgeNavigation>();
 builder.Services.AddScoped<IKnowledgePreviewStore, PostgresKnowledgePreviewStore>();
 builder.Services.AddScoped<IEditorialMetadataReader, MarkdownEditorialMetadataReader>();
 builder.Services.AddScoped<SynchronizationPreview>();

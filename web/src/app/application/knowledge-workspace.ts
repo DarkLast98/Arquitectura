@@ -1,16 +1,31 @@
 import type { Organization, Page, Session } from "../domain/catalog-model";
-import type { KnowledgeDetail, KnowledgeDocument } from "../domain/knowledge-document";
+import type {
+  KnowledgeAuditEvent, KnowledgeCapabilities, KnowledgeCategory, KnowledgeCollection, KnowledgeDetail,
+  KnowledgeDocument, KnowledgePreview, KnowledgePreviewRequest, KnowledgeReference, KnowledgeSelection,
+} from "../domain/knowledge-document";
+
+export interface KnowledgeDirectory {
+  categories: KnowledgeCategory[];
+  collections: KnowledgeCollection[];
+  capabilities: KnowledgeCapabilities;
+}
 
 export interface KnowledgeGateway {
   session(): Promise<Session>;
   login(): void;
   logout(): void;
-  documents(org: string, offset: number, search: string): Promise<Page<KnowledgeDocument>>;
-  document(org: string, id: string): Promise<KnowledgeDetail>;
+  cancel(): void;
+  directory(selection: KnowledgeSelection): Promise<KnowledgeDirectory>;
+  documents(selection: KnowledgeSelection): Promise<Page<KnowledgeDocument>>;
+  document(selection: KnowledgeSelection): Promise<KnowledgeDetail>;
+  versions(selection: KnowledgeSelection, offset: number): Promise<Page<KnowledgeDocument>>;
+  references(selection: KnowledgeSelection, offset: number): Promise<Page<KnowledgeReference>>;
+  audit(selection: KnowledgeSelection): Promise<Page<KnowledgeAuditEvent>>;
+  preview(org: string, command: KnowledgePreviewRequest): Promise<KnowledgePreview>;
 }
 
 export class KnowledgeError extends Error {
-  constructor(readonly status: number, readonly correlation?: string) {
+  constructor(readonly status: number, readonly correlation?: string, readonly code?: string) {
     super(String(status));
   }
 }
@@ -18,19 +33,22 @@ export class KnowledgeError extends Error {
 export interface KnowledgeState {
   session: Session | null;
   organization: Organization | null;
+  selection: KnowledgeSelection | null;
+  directory: KnowledgeDirectory | null;
   page: Page<KnowledgeDocument> | null;
   document: KnowledgeDetail | null;
+  versions: Page<KnowledgeDocument> | null;
+  references: Page<KnowledgeReference> | null;
+  comparison: KnowledgeDetail | null;
+  audit: Page<KnowledgeAuditEvent> | null;
+  preview: KnowledgePreview | null;
   pending: boolean;
   error: KnowledgeError | null;
 }
 
+const emptyContent = { page: null, document: null, versions: null, references: null, comparison: null, audit: null, preview: null };
 export const initialKnowledgeState: KnowledgeState = {
-  session: null,
-  organization: null,
-  page: null,
-  document: null,
-  pending: true,
-  error: null,
+  session: null, organization: null, selection: null, directory: null, ...emptyContent, pending: true, error: null,
 };
 
 export class KnowledgeWorkspace {
@@ -42,34 +60,73 @@ export class KnowledgeWorkspace {
     private readonly update: (state: KnowledgeState) => void,
   ) {}
 
-  async start(orgId?: string, documentId?: string) {
+  async start(selection: KnowledgeSelection) {
     await this.request(() => this.gateway.session(), (session) => this.patch({ session }));
-    if (!this.state.session?.username) return;
-    const org = orgId ?? this.state.session.organizations[0]?.id;
-    if (org) await this.selectOrganization(org, documentId);
+    if (this.state.session?.username) await this.open(selection);
   }
 
-  async selectOrganization(orgId: string, documentId?: string) {
-    this.requestNumber++;
-    const organization = this.state.session?.organizations.find((item) => item.id === orgId);
-    this.patch({ organization: organization ?? null, page: null, document: null, error: null, pending: false });
+  async open(selection: KnowledgeSelection) {
+    const orgId = selection.organization ?? this.state.session?.organizations[0]?.id;
+    const organization = this.state.session?.organizations.find(item => item.id === orgId);
+    const previous = this.state.selection;
+    const directory = organization?.id === previous?.organization && selection.locale === previous?.locale
+        && selection.view === previous?.view ? this.state.directory : null;
+    const next = { ...selection, organization: orgId };
+    this.patch({ ...emptyContent, organization: organization ?? null, selection: next, directory });
     if (!organization) {
-      this.patch({ error: new KnowledgeError(403) });
-    } else if (documentId) {
-      await this.request(() => this.gateway.document(organization.id, documentId), (document) => this.patch({ document }));
-    } else {
-      await this.list(0, "");
+      this.gateway.cancel();
+      this.requestNumber++;
+      this.patch({ pending: false, error: orgId ? new KnowledgeError(403) : null });
+      return;
     }
+
+    await this.request(async () => {
+      const available = directory ?? await this.gateway.directory(next);
+      if (next.section === "preview") return { directory: available, preview: null };
+      if (next.section === "audit") {
+        if (!available.capabilities.audit) throw new KnowledgeError(403);
+        return { directory: available, audit: await this.gateway.audit(next) };
+      }
+      if (next.document) {
+        const [document, versions, references] = await Promise.all([
+          this.gateway.document(next), this.gateway.versions(next, 0),
+          next.version ? null : this.gateway.references(next, 0),
+        ]);
+        return { directory: available, document, versions, references };
+      }
+      return { directory: available, page: await this.gateway.documents(next) };
+    }, result => this.patch(result));
   }
 
-  async list(offset: number, search: string) {
-    const organization = this.state.organization;
-    if (!organization) return;
-    this.patch({ document: null, page: null });
-    await this.request(() => this.gateway.documents(organization.id, offset, search), (page) => this.patch({ page }));
+  async preview(command: KnowledgePreviewRequest) {
+    const org = this.state.organization;
+    const authorized = this.state.directory?.capabilities.preview_sources.some(source => source.id === command.source_id);
+    if (!org || !authorized || this.state.selection?.section !== "preview") return;
+    this.patch({ preview: null });
+    await this.request(() => this.gateway.preview(org.id, command), result => this.patch({ preview: result }));
+  }
+
+  async history(offset: number) {
+    const selection = this.state.selection;
+    if (!selection?.document) return;
+    await this.request(() => this.gateway.versions(selection, offset), versions => this.patch({ versions }));
+  }
+
+  async referencePage(offset: number) {
+    const selection = this.state.selection;
+    if (!selection?.document || selection.version) return;
+    await this.request(() => this.gateway.references(selection, offset), references => this.patch({ references }));
+  }
+
+  async compare(version: string) {
+    const selection = this.state.selection;
+    if (!selection?.document) return;
+    this.patch({ comparison: null });
+    if (version) await this.request(() => this.gateway.document({ ...selection, version }), comparison => this.patch({ comparison }));
   }
 
   private async request<T>(operation: () => Promise<T>, completed: (value: T) => void) {
+    this.gateway.cancel();
     const request = ++this.requestNumber;
     this.patch({ pending: true, error: null });
     try {
@@ -78,8 +135,10 @@ export class KnowledgeWorkspace {
     } catch (cause) {
       if (request !== this.requestNumber) return;
       const error = cause instanceof KnowledgeError ? cause : new KnowledgeError(0);
-      this.patch({ page: null, document: null, error });
-      if (error.status === 401) this.patch({ session: null, organization: null });
+      this.patch({ error });
+      if (error.status === 401) {
+        this.patch({ ...emptyContent, session: null, organization: null, directory: null, selection: null });
+      }
     } finally {
       if (request === this.requestNumber) this.patch({ pending: false });
     }

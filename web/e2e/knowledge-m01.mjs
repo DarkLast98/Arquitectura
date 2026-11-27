@@ -126,15 +126,19 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.getByRole("link", { name: "Documents", exact: true }).click();
     await expect(page.getByRole("link", { name: "Manual sintético A" })).toBeVisible();
-    const late = page.waitForResponse((response) => response.url().includes(path("a") + "?") && response.request().method() === "GET");
+    const started = page.waitForRequest((request) => request.url().includes(path("a") + "?") && request.method() === "GET");
+    const cancelled = page.waitForEvent("requestfailed", (request) => request.url().includes(path("a") + "?"));
     await page.route("**/knowledge/documents?*", async (route) => {
       if (route.request().url().includes(path("a"))) await new Promise((resolve) => setTimeout(resolve, 800));
-      await route.continue();
+      await route.continue().catch((failure) => {
+        if (!route.request().failure()) throw failure;
+      });
     });
     await page.getByRole("button", { name: "Search", exact: true }).click();
+    await started;
     await page.getByLabel("Organization").selectOption(id("b"));
     await expect(page.getByText("No documents available")).toBeVisible();
-    await late;
+    assert.ok((await cancelled).failure());
     await expect(page.getByRole("link", { name: "Manual sintético A" })).toHaveCount(0);
     console.log("PASS Angular detail, inert Markdown, ES/EN, 320 px and stale tenant response");
 

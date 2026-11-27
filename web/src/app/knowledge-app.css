@@ -47,6 +47,102 @@
   flex: 1 1 16rem;
 }
 
+.knowledge-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-block: 0.5rem 1rem;
+}
+
+.knowledge-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5rem;
+  padding-inline: 0.75rem;
+  border: 1px solid #bac7d5;
+  border-radius: 0.35rem;
+  color: #173951;
+  background: #fff;
+}
+
+.knowledge-nav [aria-current="page"] {
+  color: #fff;
+  background: #173951;
+  text-decoration: none;
+}
+
+.knowledge-filters, .knowledge-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: end;
+  gap: 0.8rem;
+}
+
+.knowledge-form label:last-of-type {
+  grid-column: 1 / -1;
+}
+
+.knowledge-form button {
+  justify-self: start;
+}
+
+.catalog-documents, .result-list {
+  list-style: none;
+  padding: 0;
+}
+
+.catalog-documents li, .result-list li {
+  padding-block: 0.8rem;
+  border-bottom: 1px solid #dce2eb;
+  overflow-wrap: anywhere;
+}
+
+.catalog-documents li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.25rem 1rem;
+}
+
+.catalog-documents a, .document-list a {
+  min-height: 1.5rem;
+  line-height: 1.5rem;
+}
+
+.detail-section {
+  margin-top: 1.5rem;
+  border-top: 1px solid #dce2eb;
+}
+
+.comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1rem;
+}
+
+.comparison pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.knowledge-diagram {
+  margin: 1rem 0;
+  padding: 0.75rem;
+  border: 1px solid #bac7d5;
+  background: #f3f7fb;
+}
+
+.knowledge-diagram li {
+  margin-block: 0.75rem;
+}
+
+.knowledge-diagram li span:not(:nth-child(2)) {
+  display: inline-block;
+  padding: 0.2rem 0.4rem;
+  border: 1px solid #96aabd;
+  border-radius: 0.25rem;
+  background: #fff;
+}
+
 .document-list {
   padding-inline-start: 1.4rem;
   line-height: 1.65;
@@ -99,5 +195,9 @@
   .language-control {
     margin-inline-start: 0;
     flex-wrap: wrap;
+  }
+
+  .catalog-documents li {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

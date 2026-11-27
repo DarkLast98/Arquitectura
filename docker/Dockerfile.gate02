@@ -1,0 +1,36 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS sdk
+FROM node:24.19.0-bookworm-slim AS node
+FROM quay.io/keycloak/keycloak:26.8.1 AS identity
+FROM python:3.12-slim-bookworm AS python
+
+FROM postgres:17.11-bookworm
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends chromium git libicu72 libnss3-tools openssl python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=sdk /usr/share/dotnet /usr/share/dotnet
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=identity /opt/keycloak /opt/keycloak
+COPY --from=identity /usr/lib/jvm /usr/lib/jvm
+COPY --from=python /usr/local/bin/python3 /usr/local/bin/python3
+COPY --from=python /usr/local/bin/python3.12 /usr/local/bin/python3.12
+COPY --from=python /usr/local/lib/python3.12 /usr/local/lib/python3.12
+COPY --from=python /usr/local/lib/libpython3.12.so.1.0 /usr/local/lib/libpython3.12.so.1.0
+RUN ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
+    && ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && ln -s "$(find /usr/lib/jvm -mindepth 1 -maxdepth 1 -type d -name 'java-21-openjdk-*' -print -quit)" /opt/aip-jre \
+    && ln -s /opt/aip-jre/bin/java /usr/local/bin/java \
+    && ldconfig \
+    && useradd --create-home aip
+ENV AIP_DOTNET=/usr/local/bin/dotnet \
+    AIP_PG_BIN=/usr/lib/postgresql/17/bin \
+    AIP_PG_LIB=/usr/lib/x86_64-linux-gnu \
+    AIP_CHROMIUM=/usr/bin/chromium \
+    KEYCLOAK_HOME=/opt/keycloak \
+    JAVA_HOME=/opt/aip-jre \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1
+USER aip
+WORKDIR /workspace
+ENTRYPOINT []
+CMD ["python3", "-B", "scripts/verify-clean-i1.py"]

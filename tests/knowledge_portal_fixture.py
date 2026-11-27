@@ -1,0 +1,90 @@
+"""Synthetic publications for the M04 browser checks."""
+
+from hashlib import sha1, sha256
+
+
+def verify_portal(sql, browser_tests, guid):
+    org, admin, architect, reader, source, run, authority = (
+        guid(s) for s in ("a", "1", "2", "3", "3a2", "5a2", "8a1")
+    )
+    commit = "a" * 40
+    diagrams = """# Muestra de arquitectura
+
+~~~mermaid
+flowchart TD
+A[Portal] --> B[Catálogo]
+~~~
+
+~~~mermaid
+flowchart TD
+A --> B
+click A "https://fixture.invalid/untrusted"
+~~~
+""".replace("~~~", chr(96) * 3)
+    sql(f"""
+        INSERT INTO knowledge.categories (organization_id,id,slug,labels) VALUES
+            ('{org}','{guid('ca1')}','adr','{{"es-CO":"Decisiones","en-US":"Decisions"}}'),
+            ('{org}','{guid('ca2')}','agents','{{"es-CO":"Fichas","en-US":"Profiles"}}'),
+            ('{org}','{guid('ca3')}','hidden','{{"es-CO":"Categoría oculta","en-US":"Hidden category"}}');
+        INSERT INTO knowledge.collections (organization_id,id,slug,labels) VALUES
+            ('{org}','{guid('cb1')}','demo','{{"es-CO":"Selección sintética","en-US":"Synthetic collection"}}'),
+            ('{org}','{guid('cb2')}','hidden','{{"es-CO":"Colección oculta","en-US":"Hidden collection"}}');
+        INSERT INTO knowledge.sources (organization_id,id,repo,authorized_ref,allowed_prefixes,classification)
+        VALUES ('{org}','{guid('3fd')}','https://github.com/aip-test/knowledge-demo','refs/heads/unavailable',ARRAY['docs'],'internal');
+        INSERT INTO knowledge.source_grants (organization_id,source_id,subject_id,permission,valid_from)
+        VALUES ('{org}','{guid('3fd')}','{architect}','preview',now());
+        """)
+
+    def document(suffix, category, readers):
+        doc_id = guid(suffix)
+        sql(f"""
+            INSERT INTO knowledge.documents (organization_id,id,editorial_key,category_id,owner_subject_id,classification)
+            VALUES ('{org}','{doc_id}','fixture-{suffix}','{guid(category)}','{admin}','internal');
+            """)
+        for subject in readers:
+            sql(f"""
+                INSERT INTO knowledge.document_access_policies
+                    (organization_id,id,document_id,subject_id,permission,audience)
+                VALUES ('{org}',gen_random_uuid(),'{doc_id}','{subject}','read','internal');
+                """)
+        return doc_id
+
+    def publish(doc_id, suffix, title, language, label, markdown):
+        version_id = guid(suffix)
+        content = markdown.encode()
+        blob = sha1(f"blob {len(content)}\0".encode() + content).hexdigest()
+        digest = sha256(content).hexdigest()
+        quoted = "'" + markdown.replace("'", "''") + "'"
+        sql(f"""
+            INSERT INTO knowledge.document_versions (organization_id,id,document_id,version_label,title,language,classification,risk,
+                source_id,path,commit_sha,blob_sha,sha256,markdown_snapshot,sync_run_id)
+            VALUES ('{org}','{version_id}','{doc_id}','{label}','{title}','{language}','internal','D0',
+                '{source}','docs/{suffix}.md','{commit}','{blob}','{digest}',{quoted},'{run}');
+            WITH review AS (
+                INSERT INTO knowledge.document_reviews (organization_id,id,version_id,actor_id,verdict,evidence_ref)
+                VALUES ('{org}',gen_random_uuid(),'{version_id}','{architect}','accepted','fixture:review') RETURNING id
+            ), approval AS (
+                INSERT INTO knowledge.document_approvals (organization_id,id,version_id,review_id,authority_id,actor_id,evidence_ref)
+                SELECT '{org}',gen_random_uuid(),'{version_id}',id,'{authority}','{admin}','fixture:approval' FROM review RETURNING id
+            )
+            INSERT INTO knowledge.document_publications
+                (organization_id,id,document_id,version_id,approval_id,language,audience,actor_id)
+            SELECT '{org}',gen_random_uuid(),'{doc_id}','{version_id}',id,'{language}','internal','{architect}' FROM approval;
+            """)
+        return version_id
+
+    adr = document("cc1", "ca1", [reader, admin])
+    agent = document("cc2", "ca2", [reader])
+    hidden = document("cc3", "ca3", [])
+    origin = publish(adr, "cd1", "ADR sintético", "es-CO", "1.0", diagrams)
+    publish(adr, "cd2", "Synthetic ADR", "en-US", "1.1", "# Synthetic translation\n\nSecond snapshot")
+    target = publish(agent, "cd3", "Ficha de agente sintética", "es-CO", "1.0", "# Ficha sintética de consulta")
+    publish(hidden, "cd4", "Documento oculto", "es-CO", "1.0", "# Visible solo con ACL")
+    sql(f"""
+        INSERT INTO knowledge.collection_documents (organization_id,collection_id,document_id)
+        VALUES ('{org}','{guid('cb1')}','{adr}'),('{org}','{guid('cb2')}','{hidden}');
+        INSERT INTO knowledge.document_references
+            (organization_id,id,from_version_id,target_version_id,relation_type,resolution,provenance)
+        VALUES ('{org}',gen_random_uuid(),'{origin}','{target}','REFERENCES','resolved','fixture:portal');
+        """)
+    browser_tests(script="knowledge-portal.mjs")

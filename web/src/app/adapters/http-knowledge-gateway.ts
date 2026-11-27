@@ -1,9 +1,15 @@
-import { KnowledgeError, type KnowledgeGateway } from "../application/knowledge-workspace";
-import type { Page } from "../domain/catalog-model";
-import type { KnowledgeDetail, KnowledgeDocument } from "../domain/knowledge-document";
-import { HttpCatalogGateway } from "./http-catalog-gateway";
+import { KnowledgeError, type KnowledgeDirectory, type KnowledgeGateway } from "../application/knowledge-workspace";
+import type { Page, Session } from "../domain/catalog-model";
+import type {
+  KnowledgeAuditEvent, KnowledgeCapabilities, KnowledgeCategory, KnowledgeCollection, KnowledgeDetail, KnowledgeDocument,
+  KnowledgePreview, KnowledgePreviewRequest, KnowledgeReference, KnowledgeSelection,
+} from "../domain/knowledge-document";
 
-type DocumentRow = Omit<KnowledgeDocument, "version"> & { version_label: string };
+type DocumentRow = Omit<KnowledgeDocument, "version" | "versionId" | "categoryId"> & {
+  version_label: string;
+  version_id: string;
+  category_id: string;
+};
 type DetailRow = DocumentRow & {
   markdown: string;
   revision: number;
@@ -11,10 +17,13 @@ type DetailRow = DocumentRow & {
 };
 
 export class HttpKnowledgeGateway implements KnowledgeGateway {
-  private readonly identity = new HttpCatalogGateway();
+  private readonly active = new Set<AbortController>();
+  private csrf = "";
 
-  session() {
-    return this.identity.session();
+  async session(): Promise<Session> {
+    const { csrf_token, ...session } = await this.request<Session & { csrf_token: string }>("/api/session");
+    this.csrf = csrf_token;
+    return session;
   }
 
   login() {
@@ -22,47 +31,124 @@ export class HttpKnowledgeGateway implements KnowledgeGateway {
   }
 
   logout() {
-    this.identity.logout();
+    const form = document.createElement("form");
+    form.method = "POST";
+    form.action = "/auth/logout";
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = "__RequestVerificationToken";
+    input.value = this.csrf;
+    form.appendChild(input);
+    document.body.appendChild(form);
+    form.submit();
   }
 
-  async documents(org: string, offset: number, search: string): Promise<Page<KnowledgeDocument>> {
-    const query = new URLSearchParams({ offset: String(offset) });
-    if (search) query.set("q", search);
-    const { items, ...page } = await this.get<Page<DocumentRow>>(this.path(org) + "?" + query);
-    return { ...page, items: items.map((row) => this.summary(row)) };
+  cancel() {
+    for (const request of this.active) request.abort();
   }
 
-  async document(org: string, id: string): Promise<KnowledgeDetail> {
-    const row = await this.get<DetailRow>(this.path(org) + "/" + encodeURIComponent(id));
+  async directory(selection: KnowledgeSelection): Promise<KnowledgeDirectory> {
+    const [categories, collections, capabilities] = await Promise.all([
+      this.directoryItems<KnowledgeCategory>(selection, "/categories"),
+      this.directoryItems<KnowledgeCollection>(selection, "/collections"),
+      this.request<KnowledgeCapabilities>(this.base(selection.organization!) + "/capabilities"),
+    ]);
+    return { categories, collections, capabilities };
+  }
+
+  documents(selection: KnowledgeSelection): Promise<Page<KnowledgeDocument>> {
+    const query = this.query(selection, selection.offset);
+    if (selection.search) query.set("q", selection.search);
+    if (selection.category) query.set("category_id", selection.category);
+    if (selection.collection && selection.section === "documents") query.set("collection_id", selection.collection);
+    return this.summaries(this.base(selection.organization!) + "/" + selection.section + "?" + query);
+  }
+
+  async document(selection: KnowledgeSelection): Promise<KnowledgeDetail> {
+    let path = this.documentPath(selection);
+    if (selection.version) path += "/versions/" + encodeURIComponent(selection.version);
+    const row = await this.request<DetailRow>(path + "?" + this.query(selection, 0, true));
     return {
-      ...this.summary(row),
-      markdown: row.markdown,
-      revision: row.revision,
-      repository: row.source.repository,
-      path: row.source.path,
-      commit: row.source.commit_sha,
-      hash: row.source.sha256,
+      ...this.summary(row), markdown: row.markdown, revision: row.revision, repository: row.source.repository,
+      path: row.source.path, commit: row.source.commit_sha, hash: row.source.sha256,
     };
+  }
+
+  versions(selection: KnowledgeSelection, offset: number) {
+    return this.summaries(this.documentPath(selection) + "/versions?" + this.query(selection, offset));
+  }
+
+  references(selection: KnowledgeSelection, offset: number) {
+    return this.request<Page<KnowledgeReference>>(this.documentPath(selection) + "/references?" + this.query(selection, offset, true));
+  }
+
+  audit(selection: KnowledgeSelection) {
+    const query = new URLSearchParams({ offset: String(selection.offset) });
+    if (selection.search) query.set("operation", selection.search);
+    return this.request<Page<KnowledgeAuditEvent>>(this.base(selection.organization!) + "/audit-events?" + query);
+  }
+
+  preview(org: string, command: KnowledgePreviewRequest) {
+    return this.request<KnowledgePreview>(this.base(org) + "/synchronizations/preview", command);
+  }
+
+  private async directoryItems<T>(selection: KnowledgeSelection, route: string) {
+    const items: T[] = [];
+    for (let offset = 0; offset <= 10000; offset += 100) {
+      const query = this.query(selection, offset, true);
+      query.set("limit", "100");
+      const page = await this.request<Page<T>>(this.base(selection.organization!) + route + "?" + query);
+      items.push(...page.items);
+      if (offset + page.limit >= page.total || !page.items.length) break;
+    }
+    return items;
+  }
+
+  private async summaries(path: string) {
+    const { items, ...page } = await this.request<Page<DocumentRow>>(path);
+    return { ...page, items: items.map(row => this.summary(row)) };
   }
 
   private summary(row: DocumentRow): KnowledgeDocument {
     return {
-      id: row.id, title: row.title, language: row.language, version: row.version_label,
-      classification: row.classification, status: row.status,
+      id: row.id, categoryId: row.category_id, versionId: row.version_id, title: row.title,
+      language: row.language, version: row.version_label, classification: row.classification, status: row.status,
     };
   }
 
-  private path(org: string) {
-    return "/api/v1/organizations/" + encodeURIComponent(org) + "/knowledge/documents";
+  private base(org: string) {
+    return "/api/v1/organizations/" + encodeURIComponent(org) + "/knowledge";
   }
 
-  private async get<T>(path: string): Promise<T> {
-    const response = await fetch(path, { credentials: "same-origin", cache: "no-store", redirect: "error" });
-    if (!response.ok) {
-      const problem = await response.json().catch(() => null) as { correlation_id?: unknown } | null;
-      const correlation = problem?.correlation_id;
-      throw new KnowledgeError(response.status, typeof correlation === "string" ? correlation : undefined);
+  private documentPath(selection: KnowledgeSelection) {
+    return this.base(selection.organization!) + "/documents/" + encodeURIComponent(selection.document!);
+  }
+
+  private query(selection: KnowledgeSelection, offset: number, localized = false) {
+    const query = new URLSearchParams({ offset: String(offset) });
+    if (selection.view === "management") query.set("view", selection.view);
+    if (localized) query.set("language", selection.locale);
+    return query;
+  }
+
+  private async request<T>(path: string, command?: KnowledgePreviewRequest): Promise<T> {
+    const controller = new AbortController();
+    this.active.add(controller);
+    try {
+      const options: RequestInit = { credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal };
+      if (command) {
+        options.method = "POST";
+        options.headers = { "Content-Type": "application/json", "X-CSRF-TOKEN": this.csrf };
+        options.body = JSON.stringify(command);
+      }
+      const response = await fetch(path, options);
+      if (!response.ok) {
+        const problem = await response.json().catch(() => null) as { correlation_id?: string; code?: string } | null;
+        throw new KnowledgeError(response.status, problem?.correlation_id, problem?.code);
+      }
+      return await response.json() as T;
+    } finally {
+      this.active.delete(controller);
     }
-    return await response.json() as T;
   }
 }

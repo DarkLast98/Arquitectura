@@ -56,6 +56,9 @@ class Handler(BaseHTTPRequestHandler):
                 response = {}
             case "/git/ref/heads/main":
                 response = {"ref": "refs/heads/main", "object": {"type": "commit", "sha": TIP}}
+            case "/git/ref/heads/unavailable":
+                self.send_error(503)
+                return
             case path if path.startswith("/compare/"):
                 response = {"status": "diverged"}
             case path if path == "/git/commits/" + TIP:

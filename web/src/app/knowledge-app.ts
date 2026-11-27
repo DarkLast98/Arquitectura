@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { initialKnowledgeState, KnowledgeWorkspace } from "./application/knowledge-workspace";
+import type { KnowledgeCategory, KnowledgeLocale, KnowledgeSection, KnowledgeSelection, KnowledgeView } from "./domain/knowledge-document";
 import { markdownBlocks } from "./domain/knowledge-document";
 import { KNOWLEDGE } from "./knowledge-token";
 
@@ -11,11 +12,24 @@ const messages = {
     signin: "Iniciar sesión", signout: "Cerrar sesión", loading: "Cargando", empty: "No hay documentos disponibles",
     search: "Buscar documentos", submit: "Buscar", previous: "Anterior", next: "Siguiente",
     required: "Tu sesión ha caducado. Inicia sesión.", denied: "No tienes permiso para esta acción.",
-    missing: "El recurso no está disponible.", failed: "No se pudo completar la solicitud.", reference: "Referencia",
+    missing: "El recurso no está disponible.", failed: "No se pudo completar la solicitud.",
+    stale: "La fuente o su estado cambió. Comprueba los datos e inténtalo de nuevo.",
+    invalid: "Comprueba los campos de la solicitud.", unavailable: "El servicio no está disponible por el momento.",
+    reference: "Referencia", retry: "Volver a cargar", sections: "Navegación de conocimiento",
     content: "Contenido", provenance: "Procedencia", language: "Idioma del documento", source: "Fuente",
     path: "Ruta", commit: "Commit", hash: "Huella de contenido (SHA-256)", classification: "Clasificación",
-    version: "Versión", revision: "Revisión", published: "Publicado",
+    version: "Versión", revision: "Revisión", published: "Publicado", draft: "Borrador", in_review: "En revisión",
+    approved: "Aprobado", superseded: "Sustituido", unknown: "Desconocido",
     internal: "Interno", confidential: "Confidencial", restricted: "Restringido",
+    decisions: "Decisiones (ADR)", agents: "Agentes", audit: "Auditoría", preview: "Previsualizar importación",
+    category: "Categoría", collection: "Colección", all: "Todas", view: "Vista", management: "Gestión",
+    history: "Historial de versiones", references: "Referencias", compare: "Comparar con otra versión",
+    choose: "Selecciona una opción", comparison: "Comparación de contenido", diagram: "Diagrama",
+    diagramText: "Fuente del diagrama", actor: "Actor", activity: "Operación", date: "Fecha", resource: "Recurso",
+    auditEmpty: "No hay eventos visibles para este filtro", selectSource: "Selecciona una fuente",
+    paths: "Rutas Markdown, una por línea", digest: "Huella de la previsualización",
+    disposition: "Resultado", ready: "Selección válida para revisar", attention: "La selección requiere revisión",
+    new: "Nuevo", duplicate: "Duplicado", conflict: "Conflicto", quarantined: "En cuarentena",
   },
   "en-US": {
     catalog: "Architecture catalog", documents: "Documents", organization: "Organization",
@@ -23,14 +37,28 @@ const messages = {
     signin: "Sign in", signout: "Sign out", loading: "Loading", empty: "No documents available",
     search: "Search documents", submit: "Search", previous: "Previous", next: "Next",
     required: "Your session has expired. Sign in.", denied: "You do not have permission for this action.",
-    missing: "The resource is unavailable.", failed: "The request could not be completed.", reference: "Reference",
+    missing: "The resource is unavailable.", failed: "The request could not be completed.",
+    stale: "The source or its state changed. Check your selection and try again.",
+    invalid: "Check the request fields.", unavailable: "The service is temporarily unavailable.",
+    reference: "Reference", retry: "Reload", sections: "Knowledge navigation",
     content: "Content", provenance: "Provenance", language: "Document language", source: "Source",
     path: "Path", commit: "Commit", hash: "Content hash (SHA-256)", classification: "Classification",
-    version: "Version", revision: "Revision", published: "Published",
+    version: "Version", revision: "Revision", published: "Published", draft: "Draft", in_review: "In review",
+    approved: "Approved", superseded: "Superseded", unknown: "Unknown",
     internal: "Internal", confidential: "Confidential", restricted: "Restricted",
+    decisions: "Decisions (ADRs)", agents: "Agents", audit: "Audit", preview: "Preview import",
+    category: "Category", collection: "Collection", all: "All", view: "View", management: "Management",
+    history: "Version history", references: "References", compare: "Compare with another version",
+    choose: "Choose an option", comparison: "Content comparison", diagram: "Diagram",
+    diagramText: "Diagram source", actor: "Actor", activity: "Operation", date: "Date", resource: "Resource",
+    auditEmpty: "No events are visible for this filter", selectSource: "Select a source",
+    paths: "Markdown paths, one per line", digest: "Preview digest",
+    disposition: "Result", ready: "Selection ready for review", attention: "Selection needs review",
+    new: "New", duplicate: "Duplicate", conflict: "Conflict", quarantined: "Quarantined",
   },
 } as const;
-type Locale = keyof typeof messages;
+
+const sections: KnowledgeSection[] = ["documents", "decisions", "agents", "preview", "audit"];
 
 @Component({
   selector: "aip-root",
@@ -41,65 +69,162 @@ type Locale = keyof typeof messages;
 export class KnowledgeApp {
   private readonly gateway = inject(KNOWLEDGE);
   protected readonly state = signal(initialKnowledgeState);
-  private readonly workspace = new KnowledgeWorkspace(this.gateway, (state) => this.state.set(state));
-  protected readonly locale = signal<Locale>(
-    new URL(location.href).searchParams.get("lang") === "en-US" ? "en-US" : "es-CO",
-  );
+  private readonly workspace = new KnowledgeWorkspace(this.gateway, state => this.state.set(state));
+  private readonly initial = this.readRoute();
+  protected readonly selection = computed(() => this.state().selection ?? this.initial);
+  protected readonly locale = computed(() => this.selection().locale);
   protected readonly text = computed(() => messages[this.locale()]);
   protected readonly blocks = computed(() => markdownBlocks(this.state().document?.markdown ?? ""));
+  protected readonly navigation = computed(() => sections.filter(section => {
+    const capabilities = this.state().directory?.capabilities;
+    if (section === "audit") return !!capabilities?.audit;
+    if (section === "preview") return !!capabilities?.preview_sources.length;
+    return true;
+  }));
+  protected readonly categories = computed(() => {
+    const categories = this.state().directory?.categories ?? [];
+    const visible = new Set(categories.map(category => category.id));
+    const children = new Map<string | null, KnowledgeCategory[]>();
+    for (const category of categories) {
+      const parent = category.parent_id && visible.has(category.parent_id) ? category.parent_id : null;
+      const siblings = children.get(parent) ?? [];
+      siblings.push(category);
+      children.set(parent, siblings);
+    }
+    const ordered: KnowledgeCategory[] = [];
+    const seen = new Set<string>();
+    const append = (roots: KnowledgeCategory[]) => {
+      const pending = roots.map(category => ({ category, depth: 0 })).reverse();
+      while (pending.length) {
+        const { category, depth } = pending.pop()!;
+        if (seen.has(category.id)) continue;
+        seen.add(category.id);
+        ordered.push({ ...category, label: "— ".repeat(Math.min(depth, 8)) + category.label });
+        const branch = children.get(category.id) ?? [];
+        for (let i = branch.length - 1; i >= 0; i--) pending.push({ category: branch[i], depth: depth + 1 });
+      }
+    };
+    append(children.get(null) ?? []);
+    append(categories);
+    return ordered;
+  });
   protected readonly errorMessage = computed(() => {
     switch (this.state().error?.status) {
       case 401: return this.text().required;
       case 403: return this.text().denied;
       case 404: return this.text().missing;
+      case 409: case 412: return this.text().stale;
+      case 400: case 413: case 422: return this.text().invalid;
+      case 503: return this.text().unavailable;
       default: return this.text().failed;
     }
   });
-  protected search = "";
-  private appliedSearch = "";
+
+  protected search = this.initial.search;
+  protected category = this.initial.category;
+  protected collection = this.initial.collection;
+  protected source = "";
+  protected commit = "";
+  protected paths = "";
 
   constructor() {
-    document.documentElement.lang = this.locale();
+    document.documentElement.lang = this.initial.locale;
     document.title = "Architecture Knowledge Hub · AIP";
-    const match = /^\/org\/([^/]+)\/knowledge(?:\/documents\/([^/]+))?\/?$/.exec(location.pathname);
-    void this.workspace.start(match?.[1], match?.[2]);
+    void this.workspace.start(this.initial);
   }
 
-  protected selectOrganization(id: string) {
-    this.search = "";
-    this.appliedSearch = "";
-    history.replaceState(null, "", this.url(id));
-    void this.workspace.selectOrganization(id);
+  protected selectOrganization(organization: string) {
+    this.search = this.category = this.collection = this.source = this.commit = this.paths = "";
+    this.open({ organization, section: "documents", document: undefined, version: undefined,
+      search: "", category: "", collection: "", offset: 0, view: "published" });
   }
 
-  protected changeLocale(locale: string) {
+  protected changeLocale(locale: KnowledgeLocale) {
     if (locale !== "en-US" && locale !== "es-CO") return;
-    const url = new URL(location.href);
-    url.searchParams.set("lang", locale);
-    history.replaceState(null, "", url);
-    this.locale.set(locale);
     document.documentElement.lang = locale;
+    this.open({ locale, version: this.state().document?.versionId ?? this.selection().version });
+  }
+
+  protected changeView(view: KnowledgeView) {
+    if (view !== "management" && view !== "published") return;
+    this.open({ view, offset: 0 });
   }
 
   protected submit() {
-    this.appliedSearch = this.search;
-    void this.workspace.list(0, this.appliedSearch);
+    this.open({ search: this.search, category: this.category, collection: this.collection, offset: 0 });
   }
 
   protected page(offset: number) {
-    void this.workspace.list(offset, this.appliedSearch);
+    this.open({ offset });
   }
 
-  protected url(org: string, id?: string) {
-    const base = "/org/" + encodeURIComponent(org) + "/knowledge";
-    return base + (id ? "/documents/" + encodeURIComponent(id) : "") + "?lang=" + this.locale();
+  protected history(offset: number) { void this.workspace.history(offset); }
+  protected referencePage(offset: number) { void this.workspace.referencePage(offset); }
+  protected compare(version: string) { void this.workspace.compare(version); }
+  protected retry() {
+    if (this.state().session?.username) this.open({});
+    else void this.workspace.start(this.selection());
   }
 
-  protected signIn() {
-    this.gateway.login();
+  protected preview() {
+    const paths = this.paths.split(/\r?\n/).map(path => path.trim()).filter(Boolean);
+    void this.workspace.preview({ source_id: this.source, commit_sha: this.commit, paths });
   }
 
-  protected signOut() {
-    this.gateway.logout();
+  protected status(value: string): string {
+    switch (value) {
+      case "draft": case "in_review": case "approved": case "published": case "superseded":
+      case "new": case "duplicate": case "conflict": case "quarantined":
+        return this.text()[value];
+      default:
+        return this.text().unknown;
+    }
+  }
+
+  protected date(value: string) {
+    return new Intl.DateTimeFormat(this.locale(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+  }
+
+  protected url(patch: Partial<KnowledgeSelection> = {}) {
+    const route = { ...this.selection(), ...patch };
+    const base = route.organization ? "/org/" + encodeURIComponent(route.organization) + "/knowledge" : "/knowledge";
+    let path = base;
+    const query = new URLSearchParams({ lang: route.locale });
+    if (route.document) {
+      path += "/documents/" + encodeURIComponent(route.document);
+      if (route.version) path += "/versions/" + encodeURIComponent(route.version);
+      if (route.section !== "documents") query.set("section", route.section);
+    } else if (route.section !== "documents") {
+      path += "/" + route.section;
+    }
+    if (route.search) query.set("q", route.search);
+    if (route.category) query.set("category", route.category);
+    if (route.collection) query.set("collection", route.collection);
+    if (route.offset) query.set("offset", String(route.offset));
+    if (route.view === "management") query.set("view", route.view);
+    return path + "?" + query;
+  }
+
+  protected signIn() { this.gateway.login(); }
+  protected signOut() { this.gateway.logout(); }
+
+  private open(patch: Partial<KnowledgeSelection>) {
+    history.replaceState(null, "", this.url(patch));
+    void this.workspace.open({ ...this.selection(), ...patch });
+  }
+
+  private readRoute(): KnowledgeSelection {
+    const url = new URL(location.href);
+    const path = /^(?:\/org\/([^/]+))?\/knowledge(?:\/(documents|decisions|agents|preview|audit))?(?:\/([^/]+))?(?:\/versions\/([^/]+))?\/?$/.exec(url.pathname);
+    const query = url.searchParams;
+    const section = (query.get("section") ?? path?.[2]) as KnowledgeSection;
+    const offset = Number(query.get("offset"));
+    return {
+      organization: path?.[1], section: sections.includes(section) ? section : "documents",
+      document: path?.[3], version: path?.[4], search: query.get("q")?.slice(0, 128) ?? "",
+      category: query.get("category") ?? "", collection: query.get("collection") ?? "",
+      offset: Number.isInteger(offset) && offset > 0 && offset <= 10000 ? offset : 0,
+      locale: query.get("lang") === "en-US" ? "en-US" : "es-CO", view: query.get("view") === "management" ? "management" : "published",
+    };
   }
 }
