@@ -86,6 +86,26 @@
   justify-self: start;
 }
 
+dialog {
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  box-sizing: border-box;
+  border: 1px solid #bac7d5;
+  border-radius: 0.5rem;
+  color: #173951;
+  overflow-wrap: anywhere;
+}
+
+dialog::backdrop {
+  background: #142638aa;
+}
+
+.command-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
 .catalog-documents, .result-list {
   list-style: none;
   padding: 0;

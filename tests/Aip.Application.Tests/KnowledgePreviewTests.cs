@@ -119,5 +119,11 @@ public sealed class KnowledgePreviewTests
 
         public Task<SynchronizationResult> Get(Guid actor, Guid organization, Guid runId, CancellationToken cancellation)
             => throw new NotSupportedException();
+
+        public Task<KnowledgeDirectory<ImportApprovalChoice>> Approvals(Guid actor, Guid organization, int limit, int offset,
+            CancellationToken cancellation) => throw new NotSupportedException();
+
+        public Task<ImportRunDetails> Details(Guid actor, Guid organization, Guid id, bool byApproval,
+            CancellationToken cancellation) => throw new NotSupportedException();
     }
 }

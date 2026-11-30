@@ -2,6 +2,7 @@ import { KnowledgeError, type KnowledgeDirectory, type KnowledgeGateway } from "
 import type { Page, Session } from "../domain/catalog-model";
 import type {
   KnowledgeAuditEvent, KnowledgeCapabilities, KnowledgeCategory, KnowledgeCollection, KnowledgeDetail, KnowledgeDocument,
+  KnowledgeImportApproval, KnowledgeImportDetails, KnowledgeImportResult,
   KnowledgePreview, KnowledgePreviewRequest, KnowledgeReference, KnowledgeSelection,
 } from "../domain/knowledge-document";
 
@@ -92,6 +93,24 @@ export class HttpKnowledgeGateway implements KnowledgeGateway {
     return this.request<KnowledgePreview>(this.base(org) + "/synchronizations/preview", command);
   }
 
+  importApprovals(selection: KnowledgeSelection) {
+    return this.request<Page<KnowledgeImportApproval>>(this.base(selection.organization!) + "/synchronizations/approvals?"
+      + new URLSearchParams({ offset: String(selection.offset) }));
+  }
+
+  executeImport(org: string, approval: KnowledgeImportApproval) {
+    const { id, source_id, commit_sha, paths, preview_sha256 } = approval;
+    // Each approval binds one immutable command. Its UUID also makes retries across tabs deterministic.
+    return this.request<KnowledgeImportResult>(this.base(org) + "/synchronizations", {
+      approval_id: id, source_id, commit_sha, paths, preview_sha256,
+    }, { "Idempotency-Key": id });
+  }
+
+  importStatus(org: string, id: string, byApproval: boolean) {
+    const resource = (byApproval ? "/approvals/" : "/") + encodeURIComponent(id);
+    return this.request<KnowledgeImportDetails>(this.base(org) + "/synchronizations" + resource + "/result");
+  }
+
   private async directoryItems<T>(selection: KnowledgeSelection, route: string) {
     const items: T[] = [];
     for (let offset = 0; offset <= 10000; offset += 100) {
@@ -131,14 +150,14 @@ export class HttpKnowledgeGateway implements KnowledgeGateway {
     return query;
   }
 
-  private async request<T>(path: string, command?: KnowledgePreviewRequest): Promise<T> {
+  private async request<T>(path: string, command?: object, headers: Record<string, string> = {}): Promise<T> {
     const controller = new AbortController();
     this.active.add(controller);
     try {
       const options: RequestInit = { credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal };
       if (command) {
         options.method = "POST";
-        options.headers = { "Content-Type": "application/json", "X-CSRF-TOKEN": this.csrf };
+        options.headers = { "Content-Type": "application/json", "X-CSRF-TOKEN": this.csrf, ...headers };
         options.body = JSON.stringify(command);
       }
       const response = await fetch(path, options);

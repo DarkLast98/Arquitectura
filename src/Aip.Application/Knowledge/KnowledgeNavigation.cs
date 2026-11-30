@@ -7,7 +7,7 @@ public sealed record KnowledgeCategory(Guid Id, Guid? ParentId, string Label, st
 public sealed record KnowledgeCollection(Guid Id, string Label, string Slug);
 public sealed record KnowledgeDirectory<T>(IReadOnlyList<T> Items, int Total, int Limit, int Offset);
 public sealed record KnowledgeSourceChoice(Guid Id, string Repository, string AuthorizedRef);
-public sealed record KnowledgePortalAccess(bool Audit, IReadOnlyList<KnowledgeSourceChoice> PreviewSources);
+public sealed record KnowledgePortalAccess(bool Audit, IReadOnlyList<KnowledgeSourceChoice> PreviewSources, bool Import);
 public sealed record KnowledgeNavigationQuery(DocumentReadOptions Options, int Limit, int Offset);
 
 public interface IKnowledgeNavigation

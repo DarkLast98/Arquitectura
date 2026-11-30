@@ -16,7 +16,29 @@ public static class KnowledgeSynchronizationEndpoints
         synchronizations.MapPost("/preview", Preview);
         synchronizations.MapPost("", Import);
         synchronizations.MapGet("/{id}", Status);
+        synchronizations.MapGet("/approvals", Approvals);
+        synchronizations.MapGet("/{id}/result", Details(byApproval: false));
+        synchronizations.MapGet("/approvals/{id}/result", Details(byApproval: true));
     }
+
+    private static async Task<IResult> Approvals(string organizationId, HttpContext context, SynchronizationImport import)
+    {
+        var (actor, organization) = Identity(organizationId, context);
+        var query = context.Request.Query;
+        var limit = KnowledgeEndpoints.Number(query, "limit", 20, 1, 100);
+        var offset = KnowledgeEndpoints.Number(query, "offset", 0, 0, 10000);
+        try { return Results.Ok(await import.Approvals(actor, organization, limit, offset, context.RequestAborted)); }
+        catch (PreviewFault fault) { throw Problem(fault); }
+    }
+
+    private static Delegate Details(bool byApproval) => async (string organizationId, string id, HttpContext context,
+        SynchronizationImport import) =>
+    {
+        var (actor, organization) = Identity(organizationId, context);
+        var requested = KnowledgeEndpoints.Id(id, "id");
+        try { return Results.Ok(await import.Details(actor, organization, requested, byApproval, context.RequestAborted)); }
+        catch (PreviewFault fault) { throw Problem(fault); }
+    };
 
     private static async Task<IResult> Preview(string organizationId, HttpContext context, IAntiforgery antiforgery,
         SynchronizationPreview preview)

@@ -80,6 +80,25 @@ public sealed class PostgresKnowledgeImportStore(PostgresConnections connections
             : Parse<SynchronizationResult>(json);
     }
 
+    public async Task<KnowledgeDirectory<ImportApprovalChoice>> Approvals(Guid actor, Guid organization, int limit, int offset,
+        CancellationToken cancellation)
+    {
+        var json = await Query(actor, organization, cancellation, cleanup: false,
+            "SELECT knowledge.portal_import_approvals(@org,@limit,@offset)::text",
+            ("org", organization), ("limit", limit), ("offset", offset));
+        return json is null ? throw new PreviewFault(PreviewFailure.Forbidden, "KH_IMPORT_NOT_GRANTED")
+            : Parse<KnowledgeDirectory<ImportApprovalChoice>>(json);
+    }
+
+    public async Task<ImportRunDetails> Details(Guid actor, Guid organization, Guid id, bool byApproval,
+        CancellationToken cancellation)
+    {
+        var json = await Query(actor, organization, cancellation, cleanup: false,
+            "SELECT knowledge.portal_import_run(@org,@id,@by_approval)::text",
+            ("org", organization), ("id", id), ("by_approval", byApproval));
+        return json is null ? throw new PreviewFault(PreviewFailure.Missing, "KH_IMPORT_NOT_FOUND") : Parse<ImportRunDetails>(json);
+    }
+
     private async Task<string?> Query(Guid actor, Guid organization, CancellationToken cancellation, bool cleanup,
         string sql, params (string Name, object? Value)[] parameters)
     {

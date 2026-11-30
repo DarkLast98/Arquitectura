@@ -30,6 +30,18 @@ const messages = {
     paths: "Rutas Markdown, una por línea", digest: "Huella de la previsualización",
     disposition: "Resultado", ready: "Selección válida para revisar", attention: "La selección requiere revisión",
     new: "Nuevo", duplicate: "Duplicado", conflict: "Conflicto", quarantined: "En cuarentena",
+    imports: "Importaciones", importApproval: "Aprobación de importación", approvedOn: "Aprobada el", expiresOn: "Válida hasta",
+    noApprovals: "No hay aprobaciones vigentes para este ejecutor.", executeImport: "Ejecutar importación",
+    importConfirm: "Confirma el commit, las rutas y la huella de la previsualización aprobada.",
+    importDrafts: "Las ediciones incorporadas quedan como borradores.", cancel: "Cancelar", confirm: "Confirmar",
+    importRun: "Ejecución", importResult: "Resultado de la importación", lookup: "Consultar estado", lookupBy: "Buscar por",
+    lookupId: "Identificador", refreshStatus: "Actualizar estado", checkApprovalRun: "Buscar ejecución por aprobación",
+    importedCount: "Borradores incorporados", duplicateCount: "Duplicados", running: "En curso", succeeded: "Completada",
+    failed_run: "Fallida", staged: "Borrador incorporado", skipped: "Omitido", pending_item: "Pendiente",
+    importDrift: "La previsualización aprobada cambió. Genera una nueva y solicita otra aprobación.",
+    importConflict: "La edición entra en conflicto con una versión registrada. Revisa una nueva previsualización.",
+    importInvalidApproval: "La aprobación dejó de estar disponible. Actualiza la lista de aprobaciones.",
+    importUncertain: "Consulta el estado por aprobación antes de volver a ejecutar.", reloadApprovals: "Actualizar aprobaciones",
   },
   "en-US": {
     catalog: "Architecture catalog", documents: "Documents", organization: "Organization",
@@ -55,10 +67,22 @@ const messages = {
     paths: "Markdown paths, one per line", digest: "Preview digest",
     disposition: "Result", ready: "Selection ready for review", attention: "Selection needs review",
     new: "New", duplicate: "Duplicate", conflict: "Conflict", quarantined: "Quarantined",
+    imports: "Imports", importApproval: "Import approval", approvedOn: "Approved on", expiresOn: "Valid until",
+    noApprovals: "There are no current approvals for this executor.", executeImport: "Execute import",
+    importConfirm: "Confirm the commit, paths and digest of the approved preview.",
+    importDrafts: "Imported editions are saved as drafts.", cancel: "Cancel", confirm: "Confirm",
+    importRun: "Run", importResult: "Import result", lookup: "Check status", lookupBy: "Look up by",
+    lookupId: "Identifier", refreshStatus: "Refresh status", checkApprovalRun: "Find run by approval",
+    importedCount: "Drafts imported", duplicateCount: "Duplicates", running: "Running", succeeded: "Completed",
+    failed_run: "Failed", staged: "Draft imported", skipped: "Skipped", pending_item: "Pending",
+    importDrift: "The approved preview changed. Generate a new preview and request another approval.",
+    importConflict: "The edition conflicts with an existing version. Review a new preview.",
+    importInvalidApproval: "The approval is no longer available. Refresh the list of approvals.",
+    importUncertain: "Check the status by approval before executing again.", reloadApprovals: "Refresh approvals",
   },
 } as const;
 
-const sections: KnowledgeSection[] = ["documents", "decisions", "agents", "preview", "audit"];
+const sections: KnowledgeSection[] = ["documents", "decisions", "agents", "preview", "imports", "audit"];
 
 @Component({
   selector: "aip-root",
@@ -79,6 +103,7 @@ export class KnowledgeApp {
     const capabilities = this.state().directory?.capabilities;
     if (section === "audit") return !!capabilities?.audit;
     if (section === "preview") return !!capabilities?.preview_sources.length;
+    if (section === "imports") return !!capabilities?.import;
     return true;
   }));
   protected readonly categories = computed(() => {
@@ -109,7 +134,13 @@ export class KnowledgeApp {
     return ordered;
   });
   protected readonly errorMessage = computed(() => {
-    switch (this.state().error?.status) {
+    const error = this.state().error;
+    switch (error?.code) {
+      case "KH_IMPORT_PREVIEW_CHANGED": return this.text().importDrift;
+      case "KH_IMPORT_EDITION_CONFLICT": return this.text().importConflict;
+      case "KH_IMPORT_APPROVAL_INVALID": return this.text().importInvalidApproval;
+    }
+    switch (error?.status) {
       case 401: return this.text().required;
       case 403: return this.text().denied;
       case 404: return this.text().missing;
@@ -126,6 +157,10 @@ export class KnowledgeApp {
   protected source = "";
   protected commit = "";
   protected paths = "";
+  protected approvalId = "";
+  protected lookupKind = "run";
+  protected lookupId = "";
+  protected readonly uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 
   constructor() {
     document.documentElement.lang = this.initial.locale;
@@ -135,6 +170,8 @@ export class KnowledgeApp {
 
   protected selectOrganization(organization: string) {
     this.search = this.category = this.collection = this.source = this.commit = this.paths = "";
+    this.approvalId = this.lookupId = "";
+    this.lookupKind = "run";
     this.open({ organization, section: "documents", document: undefined, version: undefined,
       search: "", category: "", collection: "", offset: 0, view: "published" });
   }
@@ -167,15 +204,45 @@ export class KnowledgeApp {
   }
 
   protected preview() {
-    const paths = this.paths.split(/\r?\n/).map(path => path.trim()).filter(Boolean);
-    void this.workspace.preview({ source_id: this.source, commit_sha: this.commit, paths });
+    void this.workspace.preview({ source_id: this.source, commit_sha: this.commit, paths: this.previewPaths() });
+  }
+
+  protected previewForForm() {
+    const result = this.state().preview;
+    if (result?.source_id !== this.source || result.commit_sha !== this.commit) return null;
+    const paths = this.previewPaths().sort();
+    return paths.length === result.items.length && result.items.every((item, index) => item.path === paths[index]) ? result : null;
+  }
+
+  protected selectedApproval() {
+    return this.state().importApprovals?.items.find(approval => approval.id === this.approvalId);
+  }
+
+  protected confirmCommand(dialog: HTMLDialogElement) {
+    dialog.returnValue = "";
+    dialog.showModal();
+  }
+
+  protected executeImport(dialog: HTMLDialogElement) {
+    if (dialog.returnValue === "confirm") void this.workspace.executeImport(this.approvalId);
+  }
+
+  protected lookupRun(id = this.lookupId, byApproval = this.lookupKind === "approval") {
+    if (new RegExp("^" + this.uuidPattern + "$").test(id)) void this.workspace.importStatus(id, byApproval);
+  }
+
+  private previewPaths() {
+    return this.paths.split(/\r?\n/).map(path => path.trim()).filter(Boolean);
   }
 
   protected status(value: string): string {
     switch (value) {
       case "draft": case "in_review": case "approved": case "published": case "superseded":
       case "new": case "duplicate": case "conflict": case "quarantined":
+      case "running": case "succeeded": case "staged": case "skipped":
         return this.text()[value];
+      case "failed": return this.text().failed_run;
+      case "pending": return this.text().pending_item;
       default:
         return this.text().unknown;
     }
@@ -223,7 +290,7 @@ export class KnowledgeApp {
 
   private readRoute(): KnowledgeSelection {
     const url = new URL(location.href);
-    const path = /^(?:\/org\/([^/]+))?\/knowledge(?:\/(documents|decisions|agents|preview|audit))?(?:\/([^/]+))?(?:\/versions\/([^/]+))?\/?$/.exec(url.pathname);
+    const path = /^(?:\/org\/([^/]+))?\/knowledge(?:\/(documents|decisions|agents|preview|imports|audit))?(?:\/([^/]+))?(?:\/versions\/([^/]+))?\/?$/.exec(url.pathname);
     const query = url.searchParams;
     const section = (query.get("section") ?? path?.[2]) as KnowledgeSection;
     const offset = Number(query.get("offset"));

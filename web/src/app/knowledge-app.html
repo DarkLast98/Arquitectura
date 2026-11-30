@@ -43,7 +43,7 @@
     <div class="message error" role="alert">
       {{ errorMessage() }}
       @if (error.correlation) { <span>{{ text().reference }} {{ error.correlation }}</span> }
-      @if (state().session?.username && (error.status === 0 || error.status === 503)) {
+      @if (state().session?.username && (error.status === 0 || error.status === 503) && !state().importAttempt) {
         <button type="button" (click)="retry()">{{ text().retry }}</button>
       }
     </div>
@@ -183,11 +183,12 @@
               </div>
               <button type="submit" [disabled]="state().pending || !source || !commit || !paths">{{ text().preview }}</button>
             </form>
-            @if (state().preview; as preview) {
+            @if (previewForForm(); as preview) {
               <section class="detail-section" aria-labelledby="preview-digest">
                 <p role="status">{{ preview.can_execute ? text().ready : text().attention }}</p>
                 <h3 id="preview-digest">{{ text().digest }}</h3>
                 <p><code>{{ preview.preview_sha256 }}</code></p>
+                <p>{{ text().commit }} <code>{{ preview.commit_sha }}</code></p>
                 <ul class="result-list">
                   @for (item of preview.items; track item.path) {
                     <li><code>{{ item.path }}</code> · {{ status(item.disposition) }}
@@ -201,6 +202,100 @@
             <p>{{ text().denied }}</p>
           }
         </section>
+      }
+      @case ("imports") {
+        @if (state().importApprovals; as approvals) {
+          <section class="panel" aria-labelledby="imports-title">
+            <h2 id="imports-title">{{ text().imports }}</h2>
+            @if (approvals.items.length) {
+              <label for="import-approval">{{ text().importApproval }}</label>
+              <select id="import-approval" [(ngModel)]="approvalId" [disabled]="state().pending">
+                <option value="">{{ text().choose }}</option>
+                @for (choice of approvals.items; track choice.id) {
+                  <option [value]="choice.id">{{ choice.repository }} · {{ choice.commit_sha.slice(0, 12) }} · {{ choice.id }}</option>
+                }
+              </select>
+              @if (selectedApproval(); as approval) {
+                <dl class="provenance">
+                  <div><dt>{{ text().importApproval }}</dt><dd><code>{{ approval.id }}</code></dd></div>
+                  <div><dt>{{ text().source }}</dt><dd>{{ approval.repository }} · {{ approval.authorized_ref }}</dd></div>
+                  <div><dt>{{ text().commit }}</dt><dd><code>{{ approval.commit_sha }}</code></dd></div>
+                  <div><dt>{{ text().digest }}</dt><dd><code>{{ approval.preview_sha256 }}</code></dd></div>
+                  <div><dt>{{ text().approvedOn }}</dt><dd>{{ date(approval.approved_at) }}</dd></div>
+                  <div><dt>{{ text().expiresOn }}</dt><dd>{{ date(approval.expires_at) }}</dd></div>
+                </dl>
+                <ul class="document-list" [attr.aria-label]="text().paths">
+                  @for (path of approval.paths; track path) { <li><code>{{ path }}</code></li> }
+                </ul>
+                <button type="button" [disabled]="state().pending || state().importAttempt === approval.id"
+                        (click)="confirmCommand(importDialog)">{{ text().executeImport }}</button>
+                <dialog #importDialog aria-labelledby="import-confirm-title" aria-describedby="import-confirm-detail"
+                        (close)="executeImport(importDialog)">
+                  <h3 id="import-confirm-title">{{ text().executeImport }}</h3>
+                  <p id="import-confirm-detail">{{ text().importConfirm }} {{ text().importDrafts }}</p>
+                  <p><code>{{ approval.commit_sha }}</code></p>
+                  <form method="dialog" class="command-actions">
+                    <button value="cancel" autofocus>{{ text().cancel }}</button>
+                    <button value="confirm">{{ text().confirm }}</button>
+                  </form>
+                </dialog>
+              }
+            } @else {
+              <p role="status">{{ text().noApprovals }}</p>
+            }
+            @if (approvals.offset || approvals.total > approvals.limit) {
+              <div class="pagination">
+                <button type="button" [disabled]="!approvals.offset || state().pending"
+                        (click)="page(approvals.offset - approvals.limit)">{{ text().previous }}</button>
+                <button type="button" [disabled]="approvals.offset + approvals.limit >= approvals.total || state().pending"
+                        (click)="page(approvals.offset + approvals.limit)">{{ text().next }}</button>
+              </div>
+            }
+            @if (state().importAttempt && !state().importRun && state().error) {
+              <p>{{ text().importUncertain }}</p>
+              <button type="button" (click)="lookupRun(state().importAttempt!, true)">{{ text().checkApprovalRun }}</button>
+            }
+            <button type="button" [disabled]="state().pending" (click)="retry()">{{ text().reloadApprovals }}</button>
+            <section class="detail-section" aria-labelledby="run-lookup-title">
+              <h3 id="run-lookup-title">{{ text().lookup }}</h3>
+              <form class="knowledge-form" (ngSubmit)="lookupRun()">
+                <label>{{ text().lookupBy }}
+                  <select name="lookup-kind" [(ngModel)]="lookupKind">
+                    <option value="run">{{ text().importRun }}</option>
+                    <option value="approval">{{ text().importApproval }}</option>
+                  </select>
+                </label>
+                <label>{{ text().lookupId }}
+                  <input name="lookup-id" [(ngModel)]="lookupId" [pattern]="uuidPattern" maxlength="36" required />
+                </label>
+                <button type="submit" [disabled]="state().pending || !lookupId">{{ text().lookup }}</button>
+              </form>
+            </section>
+          </section>
+          @if (state().importRun; as run) {
+            <section class="panel" aria-labelledby="import-result-title">
+              <h2 id="import-result-title">{{ text().importResult }}</h2>
+              <p role="status">{{ status(run.result.state) }} @if (run.result.error_code) { <code>{{ run.result.error_code }}</code> }</p>
+              <dl class="provenance">
+                <div><dt>{{ text().importRun }}</dt><dd><code>{{ run.result.id }}</code></dd></div>
+                <div><dt>{{ text().reference }}</dt><dd><code>{{ run.result.correlation_id }}</code></dd></div>
+                <div><dt>{{ text().commit }}</dt><dd><code>{{ run.result.commit_sha }}</code></dd></div>
+                <div><dt>{{ text().digest }}</dt><dd><code>{{ run.preview_sha256 }}</code></dd></div>
+                <div><dt>{{ text().importedCount }}</dt><dd>{{ run.result.imported_count }}</dd></div>
+                <div><dt>{{ text().duplicateCount }}</dt><dd>{{ run.result.duplicate_count }}</dd></div>
+              </dl>
+              <ul class="result-list">
+                @for (item of run.items; track item.path) {
+                  <li><code>{{ item.path }}</code> · {{ status(item.state) }}
+                    @if (item.error_code) { <code>{{ item.error_code }}</code> }
+                    @if (item.content_sha256) { <p>{{ text().hash }} <code>{{ item.content_sha256 }}</code></p> }
+                  </li>
+                }
+              </ul>
+              <button type="button" [disabled]="state().pending" (click)="lookupRun(run.result.id, false)">{{ text().refreshStatus }}</button>
+            </section>
+          }
+        }
       }
       @case ("audit") {
         <section class="panel">

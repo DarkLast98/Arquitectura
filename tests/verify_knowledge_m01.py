@@ -179,6 +179,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \
         shutil.copy2(ROOT / "web/e2e/knowledge-governance.mjs", browser)
     if with_portal:
         shutil.copy2(ROOT / "web/e2e/knowledge-portal.mjs", browser)
+        shutil.copy2(ROOT / "web/e2e/knowledge-commands.mjs", browser)
     docker("run", "--rm", "--user", f"{UID}:{GID}", *mount(browser, "/check"), "-w", "/check",
            NODE, "npm", "ci", "--cache", "/tmp/npm", "--no-audit", "--no-fund", quiet=True)
 

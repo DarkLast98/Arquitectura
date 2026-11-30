@@ -41,6 +41,10 @@ public sealed record SynchronizationResult(Guid Id, string State, string CommitS
     int ImportedCount, int DuplicateCount, string? ErrorCode);
 public sealed record ImportReservation(SynchronizationResult Result, Guid? Fence);
 public sealed record ImportOutcome(SynchronizationResult Result, bool Created);
+public sealed record ImportApprovalChoice(Guid Id, Guid SourceId, string Repository, string AuthorizedRef, string CommitSha,
+    string PreviewSha256, IReadOnlyList<string> Paths, DateTimeOffset ApprovedAt, DateTimeOffset ExpiresAt);
+public sealed record ImportRunItem(string Path, string State, string? ContentSha256, string? ErrorCode);
+public sealed record ImportRunDetails(SynchronizationResult Result, string PreviewSha256, IReadOnlyList<ImportRunItem> Items);
 
 public interface IKnowledgeImportStore
 {
@@ -53,10 +57,19 @@ public interface IKnowledgeImportStore
         IReadOnlyList<PreviewCandidate> candidates, CancellationToken cancellation);
     Task RecordFailure(Guid actor, Guid organization, Guid runId, Guid fence, string errorCode, CancellationToken cancellation);
     Task<SynchronizationResult> Get(Guid actor, Guid organization, Guid runId, CancellationToken cancellation);
+    Task<KnowledgeDirectory<ImportApprovalChoice>> Approvals(Guid actor, Guid organization, int limit, int offset,
+        CancellationToken cancellation);
+    Task<ImportRunDetails> Details(Guid actor, Guid organization, Guid id, bool byApproval, CancellationToken cancellation);
 }
 
 public sealed class SynchronizationImport(SynchronizationPreview preview, IKnowledgeImportStore store)
 {
+    public Task<KnowledgeDirectory<ImportApprovalChoice>> Approvals(Guid actor, Guid organization, int limit, int offset,
+        CancellationToken cancellation) => store.Approvals(actor, organization, limit, offset, cancellation);
+
+    public Task<ImportRunDetails> Details(Guid actor, Guid organization, Guid id, bool byApproval, CancellationToken cancellation) =>
+        store.Details(actor, organization, id, byApproval, cancellation);
+
     public async Task<ImportOutcome> Run(Guid actor, Guid organization, ImportCommand command, string correlationId,
         CancellationToken cancellation)
     {

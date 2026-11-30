@@ -1,7 +1,8 @@
 import type { Organization, Page, Session } from "../domain/catalog-model";
 import type {
   KnowledgeAuditEvent, KnowledgeCapabilities, KnowledgeCategory, KnowledgeCollection, KnowledgeDetail,
-  KnowledgeDocument, KnowledgePreview, KnowledgePreviewRequest, KnowledgeReference, KnowledgeSelection,
+  KnowledgeDocument, KnowledgeImportApproval, KnowledgeImportDetails, KnowledgeImportResult,
+  KnowledgePreview, KnowledgePreviewRequest, KnowledgeReference, KnowledgeSelection,
 } from "../domain/knowledge-document";
 
 export interface KnowledgeDirectory {
@@ -22,6 +23,9 @@ export interface KnowledgeGateway {
   references(selection: KnowledgeSelection, offset: number): Promise<Page<KnowledgeReference>>;
   audit(selection: KnowledgeSelection): Promise<Page<KnowledgeAuditEvent>>;
   preview(org: string, command: KnowledgePreviewRequest): Promise<KnowledgePreview>;
+  importApprovals(selection: KnowledgeSelection): Promise<Page<KnowledgeImportApproval>>;
+  executeImport(org: string, approval: KnowledgeImportApproval): Promise<KnowledgeImportResult>;
+  importStatus(org: string, id: string, byApproval: boolean): Promise<KnowledgeImportDetails>;
 }
 
 export class KnowledgeError extends Error {
@@ -42,11 +46,15 @@ export interface KnowledgeState {
   comparison: KnowledgeDetail | null;
   audit: Page<KnowledgeAuditEvent> | null;
   preview: KnowledgePreview | null;
+  importApprovals: Page<KnowledgeImportApproval> | null;
+  importAttempt: string | null;
+  importRun: KnowledgeImportDetails | null;
   pending: boolean;
   error: KnowledgeError | null;
 }
 
-const emptyContent = { page: null, document: null, versions: null, references: null, comparison: null, audit: null, preview: null };
+const emptyContent = { page: null, document: null, versions: null, references: null, comparison: null, audit: null, preview: null,
+  importApprovals: null, importAttempt: null, importRun: null };
 export const initialKnowledgeState: KnowledgeState = {
   session: null, organization: null, selection: null, directory: null, ...emptyContent, pending: true, error: null,
 };
@@ -83,6 +91,10 @@ export class KnowledgeWorkspace {
     await this.request(async () => {
       const available = directory ?? await this.gateway.directory(next);
       if (next.section === "preview") return { directory: available, preview: null };
+      if (next.section === "imports") {
+        if (!available.capabilities.import) throw new KnowledgeError(403);
+        return { directory: available, importApprovals: await this.gateway.importApprovals(next) };
+      }
       if (next.section === "audit") {
         if (!available.capabilities.audit) throw new KnowledgeError(403);
         return { directory: available, audit: await this.gateway.audit(next) };
@@ -104,6 +116,33 @@ export class KnowledgeWorkspace {
     if (!org || !authorized || this.state.selection?.section !== "preview") return;
     this.patch({ preview: null });
     await this.request(() => this.gateway.preview(org.id, command), result => this.patch({ preview: result }));
+  }
+
+  async executeImport(approvalId: string) {
+    const org = this.state.organization;
+    const page = this.state.importApprovals;
+    const choice = page?.items.find(item => item.id === approvalId);
+    if (!org || !page || !choice || this.state.pending || this.state.importAttempt === approvalId
+      || this.state.selection?.section !== "imports") return;
+
+    this.patch({ importAttempt: choice.id, importRun: null });
+    let runId: string | undefined;
+    await this.request(() => this.gateway.executeImport(org.id, choice), result => {
+      runId = result.id;
+      this.patch({
+        importApprovals: { ...page, total: page.total - 1, items: page.items.filter(item => item.id !== choice.id) },
+        importRun: { result, preview_sha256: choice.preview_sha256, items: [] },
+      });
+    });
+    if (runId) await this.importStatus(runId, false);
+  }
+
+  async importStatus(id: string, byApproval: boolean) {
+    const org = this.state.organization;
+    if (!org || this.state.pending || this.state.selection?.section !== "imports" || !this.state.directory?.capabilities.import) return;
+    const current = this.state.importRun?.result.id;
+    if (current && (byApproval || current !== id)) this.patch({ importRun: null });
+    await this.request(() => this.gateway.importStatus(org.id, id, byApproval), importRun => this.patch({ importRun }));
   }
 
   async history(offset: number) {

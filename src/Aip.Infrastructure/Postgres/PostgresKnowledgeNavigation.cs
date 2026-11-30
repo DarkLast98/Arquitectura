@@ -22,7 +22,9 @@ public sealed class PostgresKnowledgeNavigation(DbSession db) : IKnowledgeNaviga
             """);
 
     public async Task<KnowledgePortalAccess> PortalAccess() =>
-        (await db.Rows<KnowledgePortalAccess>("SELECT knowledge.portal_access(@org)::text", ("org", db.OrganizationId))).Single();
+        (await db.Rows<KnowledgePortalAccess>("""
+            SELECT (knowledge.portal_access(@org) || jsonb_build_object('import',knowledge.portal_import_enabled(@org)))::text
+            """, ("org", db.OrganizationId))).Single();
 
     private async Task<KnowledgeDirectory<T>> Read<T>(KnowledgeNavigationQuery query, string selection)
     {

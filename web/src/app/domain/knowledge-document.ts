@@ -10,7 +10,7 @@ export interface KnowledgeDocument {
 }
 
 export type KnowledgeListing = "documents" | "decisions" | "agents";
-export type KnowledgeSection = KnowledgeListing | "preview" | "audit";
+export type KnowledgeSection = KnowledgeListing | "preview" | "imports" | "audit";
 export type KnowledgeLocale = "es-CO" | "en-US";
 export type KnowledgeView = "published" | "management";
 export interface KnowledgeSelection {
@@ -30,6 +30,7 @@ export interface KnowledgeCollection { id: string; slug: string; label: string }
 export interface KnowledgeReference { relation_type: string; target_kind: "document_version" | "catalog_entity"; target_id: string }
 export interface KnowledgeCapabilities {
   audit: boolean;
+  import: boolean;
   preview_sources: { id: string; repository: string; authorized_ref: string }[];
 }
 export interface KnowledgeAuditEvent {
@@ -50,6 +51,31 @@ export interface KnowledgePreview {
   can_execute: boolean;
   correlation_id: string;
   items: { path: string; disposition: string; content_sha256: string | null; error_code: string | null }[];
+}
+
+export interface KnowledgeImportApproval extends KnowledgePreviewRequest {
+  id: string;
+  repository: string;
+  authorized_ref: string;
+  preview_sha256: string;
+  approved_at: string;
+  expires_at: string;
+}
+
+export interface KnowledgeImportResult {
+  id: string;
+  state: "running" | "succeeded" | "failed";
+  commit_sha: string;
+  correlation_id: string;
+  imported_count: number;
+  duplicate_count: number;
+  error_code: string | null;
+}
+
+export interface KnowledgeImportDetails {
+  result: KnowledgeImportResult;
+  preview_sha256: string;
+  items: { path: string; state: string; content_sha256: string | null; error_code: string | null }[];
 }
 
 export interface KnowledgeDetail extends KnowledgeDocument {

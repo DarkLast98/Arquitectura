@@ -1,6 +1,38 @@
 """Synthetic publications for the M04 browser checks."""
 
 from hashlib import sha1, sha256
+import json
+
+from knowledge_import_fixture import compact, quote
+
+
+def verify_portal_import(sql, browser_tests, guid):
+    org, source, admin, architect = (guid(suffix) for suffix in ("a", "3fc", "1", "2"))
+    browser = "knowledge-commands.mjs"
+    previews = json.loads(browser_tests("--prepare", script=browser, quiet=True).stdout)
+    approvals = [("e01", "new", "now()", "now()+interval '1 hour'", "NULL"),
+                 ("e02", "duplicate", "now()", "now()+interval '1 hour'", "NULL"),
+                 ("e03", "quarantine", "now()", "now()+interval '1 hour'", "NULL"),
+                 ("e04", "conflict", "now()", "now()+interval '1 hour'", "NULL"),
+                 ("e05", "new", "now()-interval '1 day'", "now()-interval '1 minute'", "NULL"),
+                 ("e06", "new", "now()", "now()+interval '1 hour'", "now()")]
+    for suffix, selection, approved, expires, revoked in approvals:
+        preview = previews[selection]
+        paths = quote(compact([item["path"] for item in preview["items"]]))
+        sql(f"""
+            INSERT INTO knowledge.import_approvals (organization_id,id,source_id,approver_subject_id,
+                executor_subject_id,commit_sha,preview_sha256,paths,evidence_ref,approved_at,expires_at,revoked_at)
+            VALUES ('{org}','{guid(suffix)}','{source}','{architect}','{admin}','{preview['commit_sha']}',
+                '{preview['preview_sha256']}',{paths}::jsonb,'fixture:otdev004:{suffix}',{approved},{expires},{revoked});
+            """)
+    browser_tests("--import", script=browser)
+    facts = sql(f"""
+        SELECT approval_id,state,imported_count,duplicate_count,idempotency_key=approval_id
+        FROM knowledge.document_sync_runs WHERE approval_id IN ('{guid('e01')}','{guid('e02')}','{guid('e03')}','{guid('e04')}')
+        ORDER BY approval_id;
+        """).stdout.splitlines()
+    assert facts == [guid("e01") + "|succeeded|1|0|t", guid("e02") + "|succeeded|0|1|t", guid("e03") + "|failed|0|0|t"], facts
+    print("PASS one terminal run per approved portal command and no run for conflict", flush=True)
 
 
 def verify_portal(sql, browser_tests, guid):
@@ -88,3 +120,4 @@ click A "https://fixture.invalid/untrusted"
         VALUES ('{org}',gen_random_uuid(),'{origin}','{target}','REFERENCES','resolved','fixture:portal');
         """)
     browser_tests(script="knowledge-portal.mjs")
+    verify_portal_import(sql, browser_tests, guid)
