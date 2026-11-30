@@ -85,6 +85,12 @@ async function verifyImports() {
   assert.ok(/^[0-9a-f]{64}$/.test(run.items[0].content_sha256));
   assert.equal((await architect.request.get(sync + "/" + run.result.id + "/result")).status(), 403);
   assert.equal((await admin.request.get(base(id("b")) + "/synchronizations/" + run.result.id + "/result")).status(), 404);
+  await page.route(sync + "/" + run.result.id + "/result", route => route.fulfill({
+    status: 404, contentType: "application/problem+json", body: JSON.stringify({ code: "KH_IMPORT_NOT_FOUND" }),
+  }), { times: 1 });
+  await page.getByRole("button", { name: "Actualizar estado" }).click();
+  await expect(page.getByRole("alert")).toContainText("El recurso no está disponible");
+  await expect(result).toHaveCount(0);
 
   for (const [approval, status] of [["e02", "Duplicado"], ["e03", "En cuarentena"]]) {
     await approvals.selectOption(id(approval));

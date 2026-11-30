@@ -137,7 +137,9 @@ export class KnowledgeWorkspace {
         importRun: { result, preview_sha256: choice.preview_sha256, items: [] },
       });
     });
-    if (runId) await this.importStatus(runId, false);
+    if (runId && this.state.organization?.id === org.id && this.state.importAttempt === choice.id) {
+      await this.importStatus(runId, false);
+    }
   }
 
   async importStatus(id: string, byApproval: boolean) {
@@ -145,7 +147,9 @@ export class KnowledgeWorkspace {
     if (!org || this.state.pending || this.state.selection?.section !== "imports" || !this.state.directory?.capabilities.import) return;
     const current = this.state.importRun?.result.id;
     if (current && (byApproval || current !== id)) this.patch({ importRun: null });
-    await this.request(() => this.gateway.importStatus(org.id, id, byApproval), importRun => this.patch({ importRun }));
+    await this.request(() => this.gateway.importStatus(org.id, id, byApproval), importRun => this.patch({ importRun }), error => {
+      if (error.status === 403 || error.status === 404) this.patch({ importRun: null });
+    });
   }
 
   async govern(action: KnowledgeGovernanceAction, verdict: KnowledgeReviewVerdict, evidence: string, reason: string) {
@@ -210,7 +214,7 @@ export class KnowledgeWorkspace {
     if (version) await this.request(() => this.gateway.document({ ...selection, version }), comparison => this.patch({ comparison }));
   }
 
-  private async request<T>(operation: () => Promise<T>, completed: (value: T) => void) {
+  private async request<T>(operation: () => Promise<T>, completed: (value: T) => void, failed?: (error: KnowledgeError) => void) {
     this.gateway.cancel();
     const request = ++this.requestNumber;
     this.patch({ pending: true, error: null });
@@ -221,6 +225,7 @@ export class KnowledgeWorkspace {
       if (request !== this.requestNumber) return;
       const error = cause instanceof KnowledgeError ? cause : new KnowledgeError(0);
       this.patch({ error });
+      failed?.(error);
       if (error.status === 401) {
         this.patch({ ...emptyContent, session: null, organization: null, directory: null, selection: null });
       }
