@@ -178,11 +178,59 @@ async function verifyGovernance(documentId, version) {
   console.log("PASS portal review, approval, publication, exact-version revocations, ETags, segregation and restricted documents");
 }
 
+async function verifyAudit() {
+  const admin = await portal("admin");
+  const reader = await portal("reader");
+  const { page } = admin;
+  const details = await admin.request.get(sync + "/approvals/" + id("e01") + "/result");
+  assert.equal(details.status(), 200);
+  const resource = (await details.json()).result.id;
+  const denied = await reader.request.get(base(org) + "/audit-events?resource_id=" + resource);
+  assert.equal(denied.status(), 403);
+  assert.equal((await admin.request.get(base(id("b")) + "/audit-events?resource_id=" + resource)).status(), 403);
+  await page.getByRole("link", { name: "Auditoría" }).click();
+  await page.getByLabel("ID del actor").fill(id("1"));
+  await page.getByLabel("ID del recurso").fill(resource);
+  await page.getByLabel("Operación").fill("synchronization_succeeded");
+  const from = page.getByLabel("Desde (hora local)");
+  const to = page.getByLabel("Hasta (hora local)");
+  const search = page.getByRole("button", { name: "Buscar", exact: true });
+  await from.fill("2020-01-01T00:00");
+  await to.fill("2000-01-01T00:00");
+  await expect(search).toBeDisabled();
+  await expect(page.getByRole("alert")).toContainText("La fecha desde");
+  await to.fill("2090-01-01T00:00");
+  const response = page.waitForResponse(r => r.url().includes("/audit-events?") && r.url().includes("resource_id="));
+  await search.click();
+  const filtered = await response;
+  assert.equal(filtered.status(), 200);
+  const query = new URL(filtered.url()).searchParams;
+  assert.equal(query.get("actor_id"), id("1"));
+  assert.equal(query.get("resource_id"), resource);
+  assert.equal(query.get("from"), "2020-01-01T00:00:00.000Z");
+  assert.equal(query.get("to"), "2090-01-01T00:00:00.000Z");
+  const events = await filtered.json();
+  assert.equal(events.total, 1);
+  assert.equal(events.items[0].resource_id, resource);
+  await expect(page.getByText(resource, { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("ID del actor")).toHaveValue(id("1"));
+  await expect(from).toHaveValue("2020-01-01T00:00");
+  await page.getByLabel("ID del actor").fill(id("2"));
+  await search.click();
+  await expect(page.getByText("No hay eventos visibles para este filtro")).toBeVisible();
+  await page.getByLabel("Organización").selectOption(id("b"));
+  await expect(page.getByRole("link", { name: "Auditoría" })).toHaveCount(0);
+  assert.equal(new URL(page.url()).searchParams.has("resource_id"), false);
+  console.log("PASS portal audit actor, resource and date filters, saved URL and tenant isolation");
+}
+
 try {
   switch (process.argv[2]) {
     case "--prepare": await prepare(); break;
     case "--import": await verifyImports(); break;
     case "--governance": await verifyGovernance(process.argv[3], process.argv[4]); break;
+    case "--audit": await verifyAudit(); break;
     default: throw new Error("Unknown Knowledge command test mode");
   }
 } finally {

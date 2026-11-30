@@ -87,6 +87,10 @@ export class HttpKnowledgeGateway implements KnowledgeGateway {
   audit(selection: KnowledgeSelection) {
     const query = new URLSearchParams({ offset: String(selection.offset) });
     if (selection.search) query.set("operation", selection.search);
+    if (selection.audit?.actor) query.set("actor_id", selection.audit.actor);
+    if (selection.audit?.resource) query.set("resource_id", selection.audit.resource);
+    if (selection.audit?.from) query.set("from", selection.audit.from);
+    if (selection.audit?.to) query.set("to", selection.audit.to);
     return this.request<Page<KnowledgeAuditEvent>>(this.base(selection.organization!) + "/audit-events?" + query);
   }
 

@@ -53,6 +53,8 @@ const messages = {
     governanceEvidence: "La referencia de evidencia debe estar verificada para esta acción y versión.",
     governanceSeparation: "La política de segregación impide realizar esta acción con tu perfil.",
     governanceConflict: "El estado de la versión cambió o impide esta acción. Recarga la versión.",
+    auditActor: "ID del actor", auditResource: "ID del recurso", auditFrom: "Desde (hora local)", auditTo: "Hasta (hora local)",
+    auditDateOrder: "La fecha desde debe ser anterior o igual a la fecha hasta.",
   },
   "en-US": {
     catalog: "Architecture catalog", documents: "Documents", organization: "Organization",
@@ -98,6 +100,8 @@ const messages = {
     governanceEvidence: "The evidence reference must be verified for this action and version.",
     governanceSeparation: "The separation-of-duties policy prevents this action for your account.",
     governanceConflict: "The version state changed or prevents this action. Reload the version.",
+    auditActor: "Actor ID", auditResource: "Resource ID", auditFrom: "From (local time)", auditTo: "To (local time)",
+    auditDateOrder: "The start date must be on or before the end date.",
   },
 } as const;
 
@@ -189,6 +193,10 @@ export class KnowledgeApp {
   protected governanceEvidence = "";
   protected governanceVerdict: KnowledgeReviewVerdict = "accepted";
   protected governanceReason = "";
+  protected auditActor = this.initial.audit?.actor ?? "";
+  protected auditResource = this.initial.audit?.resource ?? "";
+  protected auditFrom = this.localDateInput(this.initial.audit?.from);
+  protected auditTo = this.localDateInput(this.initial.audit?.to);
   protected readonly uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 
   constructor() {
@@ -201,8 +209,9 @@ export class KnowledgeApp {
     this.search = this.category = this.collection = this.source = this.commit = this.paths = "";
     this.approvalId = this.lookupId = "";
     this.lookupKind = "run";
+    this.auditActor = this.auditResource = this.auditFrom = this.auditTo = "";
     this.open({ organization, section: "documents", document: undefined, version: undefined,
-      search: "", category: "", collection: "", offset: 0, view: "published" });
+      search: "", category: "", collection: "", offset: 0, view: "published", audit: undefined });
   }
 
   protected changeLocale(locale: KnowledgeLocale) {
@@ -218,6 +227,19 @@ export class KnowledgeApp {
 
   protected submit() {
     this.open({ search: this.search, category: this.category, collection: this.collection, offset: 0 });
+  }
+
+  protected applyAudit() {
+    if (this.invalidAuditRange()) return;
+    this.open({ search: this.search.trim(), offset: 0, audit: {
+      actor: this.auditActor, resource: this.auditResource,
+      from: this.auditFrom ? new Date(this.auditFrom).toISOString() : "",
+      to: this.auditTo ? new Date(this.auditTo).toISOString() : "",
+    } });
+  }
+
+  protected invalidAuditRange() {
+    return !!this.auditFrom && !!this.auditTo && new Date(this.auditFrom) > new Date(this.auditTo);
   }
 
   protected page(offset: number) {
@@ -306,6 +328,13 @@ export class KnowledgeApp {
     return new Intl.DateTimeFormat(this.locale(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
   }
 
+  private localDateInput(value?: string) {
+    if (!value) return "";
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) return "";
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  }
+
   protected url(patch: Partial<KnowledgeSelection> = {}) {
     const route = { ...this.selection(), ...patch };
     const base = route.organization ? "/org/" + encodeURIComponent(route.organization) + "/knowledge" : "/knowledge";
@@ -323,6 +352,13 @@ export class KnowledgeApp {
     if (route.collection) query.set("collection", route.collection);
     if (route.offset) query.set("offset", String(route.offset));
     if (route.view === "management") query.set("view", route.view);
+    if (route.section === "audit" && route.audit) {
+      const { actor, resource, from, to } = route.audit;
+      if (actor) query.set("actor_id", actor);
+      if (resource) query.set("resource_id", resource);
+      if (from) query.set("from", from);
+      if (to) query.set("to", to);
+    }
     return path + "?" + query;
   }
 
@@ -350,10 +386,14 @@ export class KnowledgeApp {
     const offset = Number(query.get("offset"));
     return {
       organization: path?.[1], section: sections.includes(section) ? section : "documents",
-      document: path?.[3], version: path?.[4], search: query.get("q")?.slice(0, 128) ?? "",
+      document: path?.[3], version: path?.[4], search: query.get("q")?.slice(0, section === "audit" ? 512 : 128) ?? "",
       category: query.get("category") ?? "", collection: query.get("collection") ?? "",
       offset: Number.isInteger(offset) && offset > 0 && offset <= 10000 ? offset : 0,
       locale: query.get("lang") === "en-US" ? "en-US" : "es-CO", view: query.get("view") === "management" ? "management" : "published",
+      audit: section === "audit" ? {
+        actor: query.get("actor_id")?.slice(0, 36) ?? "", resource: query.get("resource_id")?.slice(0, 36) ?? "",
+        from: query.get("from")?.slice(0, 50) ?? "", to: query.get("to")?.slice(0, 50) ?? "",
+      } : undefined,
     };
   }
 }

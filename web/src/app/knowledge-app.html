@@ -357,9 +357,14 @@
       @case ("audit") {
         <section class="panel">
           <h2>{{ text().audit }}</h2>
-          <form class="search" (ngSubmit)="submit()">
-            <label>{{ text().activity }} <input type="search" name="operation" [(ngModel)]="search" maxlength="128" /></label>
-            <button type="submit" [disabled]="state().pending">{{ text().submit }}</button>
+          <form class="knowledge-form" #auditForm="ngForm" (ngSubmit)="applyAudit()">
+            <label>{{ text().activity }}<input type="search" name="operation" [(ngModel)]="search" maxlength="512" /></label>
+            <label>{{ text().auditActor }}<input name="audit-actor" [(ngModel)]="auditActor" [pattern]="uuidPattern" maxlength="36" /></label>
+            <label>{{ text().auditResource }}<input name="audit-resource" [(ngModel)]="auditResource" [pattern]="uuidPattern" maxlength="36" /></label>
+            <label>{{ text().auditFrom }}<input name="audit-from" type="datetime-local" [(ngModel)]="auditFrom" /></label>
+            <label>{{ text().auditTo }}<input name="audit-to" type="datetime-local" [(ngModel)]="auditTo" /></label>
+            @if (invalidAuditRange()) { <p role="alert">{{ text().auditDateOrder }}</p> }
+            <button type="submit" [disabled]="state().pending || auditForm.invalid || invalidAuditRange()">{{ text().submit }}</button>
           </form>
           @if (state().audit; as result) {
             <ul class="result-list">

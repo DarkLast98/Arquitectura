@@ -24,6 +24,7 @@ export interface KnowledgeSelection {
   offset: number;
   locale: KnowledgeLocale;
   view: KnowledgeView;
+  audit?: KnowledgeAuditFilters;
 }
 export interface KnowledgeCategory { id: string; parent_id: string | null; slug: string; label: string }
 export interface KnowledgeCollection { id: string; slug: string; label: string }
@@ -42,6 +43,12 @@ export interface KnowledgeAuditEvent {
   correlation_id: string;
   occurred_at: string;
   changed_fields: string[];
+}
+export interface KnowledgeAuditFilters {
+  actor: string;
+  resource: string;
+  from: string;
+  to: string;
 }
 export interface KnowledgePreviewRequest { source_id: string; commit_sha: string; paths: string[] }
 export interface KnowledgePreview {

@@ -153,3 +153,4 @@ click A "https://fixture.invalid/untrusted"
     browser_tests(script="knowledge-portal.mjs")
     verify_portal_import(sql, browser_tests, guid)
     verify_portal_governance(sql, browser_tests, guid)
+    browser_tests("--audit", script="knowledge-commands.mjs")
