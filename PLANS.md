@@ -35,13 +35,14 @@ Se reutilizaron partes compatibles del prototipo `work/52c653d`; su autenticaci�
 | --- | --- | --- |
 | D0 | Fundación de producto, arquitectura y catálogo. | Completada; decisiones y límites documentados. |
 | I1 | Catálogo manual aislado por organización. | Pruebas superadas y revisión humana del PR. |
+| I1.1 | Knowledge Hub con catálogo, importación y gobierno de documentos versionados. | M01 aceptado, M02–M04 verificados técnicamente. GATE-02 abierto para revisión del rediseño, seguridad, recuperación y aceptación. |
 | I2 | Paquetes de conocimiento versionados y activación organizacional. | Alcance/ADR aprobados y compatibilidad con registros I1 demostrada. |
 | I3 | Evidencia, vistas y gobierno desde estrategia hasta solución. | Revisión ligada a versiones exactas y evidencia recuperable. |
 | I4 | Un caso asistido acotado por agentes. | Calidad, límites y aprobación antes de persistir. |
 | I5 | Especialización financiera y corpus jurisdiccional acotado. | Fuentes verificadas, aplicabilidad, vigencia y revisión profesional. |
 
-I2–I5 son propuestas, sin fechas ni capacidad asignadas. No se introducen Neo4j, agentes o entidades futuras como dependencia del catálogo.
+I2–I5 son propuestas, sin fechas ni capacidad asignadas. Neo4j, runtime de agentes y entidades futuras quedan diferidos. Las propuestas de evolución adicionales se rastrean por capacidad hasta que se ratifique su correspondencia con los incrementos de esta tabla.
 
 ## Siguiente incremento recomendado
 
-Tras revisar y fusionar I1 mediante decisión humana, preparar **solo la definición de I2**: comparar el metamodelo v0.2 publicado, mapear diferencias con los cinco tipos estables, definir manifiesto/versionado de paquetes y activación por organización y registrar ADR propuestos de compatibilidad/migración. Mantener datos y contratos I1 durante la transición. Implementar I2 requiere una nueva aprobación expresa.
+La revisión independiente de I1.1 usa el expediente GATE-02 y el SHA exacto del candidato. La definición de I2 puede avanzar como diseño candidato bajo AIP-MEO-001. Incluye el mapeo de los cinco tipos estables, el manifiesto versionado, la activación organizacional y ADR propuestos sobre compatibilidad y migración de esquemas. Mantener datos y contratos I1 durante la transición. Implementar I2 requiere una nueva aprobación expresa. [Estado](docs/00-estado.md) · [Expediente técnico de referencia](docs/delivery/knowledge-gate02.md)
