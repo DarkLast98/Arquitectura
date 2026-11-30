@@ -4,6 +4,7 @@
   --kh-surface: #fff;
   --kh-canvas: #f5f7fa;
   --kh-border: #d6dfe8;
+  --kh-control-border: #738398;
   --kh-muted: #50627b;
   --kh-tint: #e7f3f0;
   --kh-focus: #116fa4;
@@ -105,8 +106,8 @@ main {
 .knowledge-filters label, .knowledge-form label { margin: 0; min-width: 0; }
 .knowledge-filters button, .knowledge-form button { justify-self: start; }
 .preview-paths { grid-column: 1 / -1; }
-input, textarea, select { min-width: 0; max-width: 100%; border-color: var(--kh-border); border-radius: var(--kh-r6); }
-button { border-color: var(--kh-border); border-radius: var(--kh-r6); }
+input, textarea, select { min-width: 0; max-width: 100%; border-color: var(--kh-control-border); border-radius: var(--kh-r6); }
+button { border-color: var(--kh-control-border); border-radius: var(--kh-r6); }
 button[type="submit"], button[value="confirm"] { background: var(--kh-accent); border-color: var(--kh-accent); color: var(--kh-surface); font-weight: 630; }
 button[type="submit"]:hover, button[value="confirm"]:hover { background: #055b53; }
 .stage-label { color: var(--kh-muted); }

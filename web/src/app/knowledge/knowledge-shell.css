@@ -37,7 +37,7 @@
 .hub-header label { margin: 0; color: #ecf3fb; font-size: 12px; }
 .hub-header select, .hub-header button {
   color: white;
-  border-color: #647a91;
+  border-color: #93a7ba;
   background: #243d56;
   border-radius: var(--kh-r6);
   font-size: 13px;
