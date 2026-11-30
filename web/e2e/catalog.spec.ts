@@ -24,12 +24,19 @@ async function entity(page: Page, type: string, code: string, name: string) {
   await page
     .getByLabel("Descripción", { exact: true })
     .fill('<img src=x onerror="window.aipInjected=true">');
+  const created = page.waitForResponse(response =>
+    response.request().method() === "POST" && new URL(response.url()).pathname === base + "/entities",
+  );
   await page
     .getByRole("button", { name: "Crear entidad", exact: true })
     .click();
+  expect((await created).status()).toBe(201);
   await expect(page.getByRole("status")).toHaveText("Entidad creada.");
   const r = await page.request.get(base + "/entities?code=" + code);
-  return (await r.json()).items[0];
+  expect(r.status()).toBe(200);
+  const { items } = await r.json();
+  expect(items).toHaveLength(1);
+  return items[0];
 }
 test("AC-01,03,04,07,12: recorrido completo, archivo, texto seguro y separación", async ({
   page,
