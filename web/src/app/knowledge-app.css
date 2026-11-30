@@ -168,6 +168,7 @@ code, .message { overflow-wrap: anywhere; }
 .audit-table { overflow: auto; border: 1px solid var(--kh-border); border-radius: var(--kh-r10); }
 .audit-table table { width: 100%; min-width: 660px; border-collapse: collapse; font-size: .85rem; }
 .audit-table th, .audit-table td { text-align: start; padding: var(--kh-s12); border-bottom: 1px solid var(--kh-border); overflow-wrap: anywhere; }
+.audit-table th { color: var(--kh-muted); }
 .audit-table thead th { background: var(--kh-canvas); }
 .audit-table tbody th { max-width: 160px; }
 .audit-table tr:last-child td, .audit-table tbody tr:last-child th { border-bottom: 0; }

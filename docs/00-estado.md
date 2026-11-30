@@ -88,3 +88,5 @@ Autorización expresa de desarrollo en rama independiente tras GATE-01 GO. Base 
 La [entrega de remediación](delivery/knowledge-remediation-i11.md) describe la sincronización local, los permisos que gobiernan el portal y las verificaciones de KH-F01–KH-F05.
 
 **2026-11-30, America/Bogota · AIP-MEO-001, requisito confirmado.** Se autoriza el rediseño de I1.1 en OT-EXP-004 / OT-DEV-005, su verificación para GATE-02 y la preparación local de AEF. La línea base es `7d94fb41bbaf29f05b8b1208917aa5199a4af263`. Aplican UX-SPEC-KH-001, UX-AC-001, UX-I18N-001 y KH-RECON-001 con OpenAPI Knowledge v0.4.0. UX-VIS-001 queda pendiente de evidencia que identifique la versión evaluada. I2, ADE, PKW y ALTM permanecen en diseño candidato. La decisión de GATE-02 corresponde a Executive Office.
+
+**2026-11-30, America/Bogota · AIP-MEO-002, requisito confirmado.** Se autoriza resolver las brechas técnicas de I1.1, sincronizar por push normal en `feature/i1.1-knowledge-hub` y verificar el CI del SHA exacto. La revisión UX-17 comprende los seis flujos P0 de UX-AC-001. La aceptación visual y la decisión de GATE-02 mantienen su revisión independiente.

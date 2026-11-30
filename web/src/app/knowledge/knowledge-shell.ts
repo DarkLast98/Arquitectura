@@ -12,8 +12,12 @@ export interface KnowledgeNavLink { label: string; href: string; symbol: string;
   template: `
     <a class="skip" [href]="skipHref()" (click)="skip.emit($event)">{{ copy().skip }}</a>
     <header class="hub-header">
-      <a class="hub-brand" href="/" aria-label="AIP · Architecture Intelligence Platform">
-        <span class="brand-icon" aria-hidden="true">A</span><span><strong>AIP</strong><small>Architecture Intelligence Platform</small></span>
+      <a class="hub-brand" href="/">
+        <span class="brand-icon" aria-hidden="true">A</span>
+        <span>
+          <strong>AIP</strong>
+          <small>Architecture Intelligence Platform</small>
+        </span>
       </a>
       @if (session()?.username) {
         <label class="org-select">{{ copy().organization }}
