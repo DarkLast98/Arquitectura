@@ -125,7 +125,7 @@ try {
   await expect(admin.page.getByText("Contenido sintético M02")).toHaveCount(0);
   const documentsApi = new URL(knowledge + "/documents").pathname;
   await page.getByRole("link", { name: "Decisions (ADRs)" }).click();
-  await expect(page.getByRole("link", { name: "ADR sintético" })).toBeVisible();
+  await expect(adr).toBeVisible();
   await page.route(url => url.origin === origin && url.pathname === documentsApi, route => route.fulfill({
     status: 503, contentType: "application/problem+json", body: JSON.stringify({ correlation_id: "synthetic-portal-retry" }),
   }), { times: 1 });
