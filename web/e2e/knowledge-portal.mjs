@@ -123,10 +123,12 @@ try {
   await admin.page.getByRole("button", { name: "Buscar", exact: true }).click();
   await expect(admin.page.getByText("synchronization_succeeded")).toHaveCount(2);
   await expect(admin.page.getByText("Contenido sintético M02")).toHaveCount(0);
-  await page.route("**/knowledge/documents?*", route => route.fulfill({
+  const documentsApi = new URL(knowledge + "/documents").pathname;
+  await page.getByRole("link", { name: "Decisions (ADRs)" }).click();
+  await expect(page.getByRole("link", { name: "ADR sintético" })).toBeVisible();
+  await page.route(url => url.origin === origin && url.pathname === documentsApi, route => route.fulfill({
     status: 503, contentType: "application/problem+json", body: JSON.stringify({ correlation_id: "synthetic-portal-retry" }),
   }), { times: 1 });
-  await page.getByRole("link", { name: "Decisions (ADRs)" }).click();
   await page.getByRole("link", { name: "Documents" }).click();
   await expect(page.getByRole("alert")).toContainText("synthetic-portal-retry");
   await page.getByRole("button", { name: "Reload" }).click();
