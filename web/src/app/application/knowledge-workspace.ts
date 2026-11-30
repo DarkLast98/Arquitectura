@@ -1,8 +1,9 @@
 import type { Organization, Page, Session } from "../domain/catalog-model";
 import type {
   KnowledgeAuditEvent, KnowledgeCapabilities, KnowledgeCategory, KnowledgeCollection, KnowledgeDetail,
-  KnowledgeDocument, KnowledgeImportApproval, KnowledgeImportDetails, KnowledgeImportResult,
-  KnowledgePreview, KnowledgePreviewRequest, KnowledgeReference, KnowledgeSelection,
+  KnowledgeDocument, KnowledgeGovernanceAction, KnowledgeGovernanceCommand, KnowledgeGovernanceControls,
+  KnowledgeGovernanceResult, KnowledgeImportApproval, KnowledgeImportDetails, KnowledgeImportResult,
+  KnowledgePreview, KnowledgePreviewRequest, KnowledgeReference, KnowledgeReviewVerdict, KnowledgeSelection,
 } from "../domain/knowledge-document";
 
 export interface KnowledgeDirectory {
@@ -26,6 +27,8 @@ export interface KnowledgeGateway {
   importApprovals(selection: KnowledgeSelection): Promise<Page<KnowledgeImportApproval>>;
   executeImport(org: string, approval: KnowledgeImportApproval): Promise<KnowledgeImportResult>;
   importStatus(org: string, id: string, byApproval: boolean): Promise<KnowledgeImportDetails>;
+  governance(selection: KnowledgeSelection, version: string): Promise<KnowledgeGovernanceControls>;
+  govern(selection: KnowledgeSelection, version: KnowledgeDetail, command: KnowledgeGovernanceCommand): Promise<KnowledgeGovernanceResult>;
 }
 
 export class KnowledgeError extends Error {
@@ -49,12 +52,16 @@ export interface KnowledgeState {
   importApprovals: Page<KnowledgeImportApproval> | null;
   importAttempt: string | null;
   importRun: KnowledgeImportDetails | null;
+  governance: KnowledgeGovernanceControls | null;
+  governanceResult: KnowledgeGovernanceResult | null;
+  governanceAttempt: boolean;
   pending: boolean;
   error: KnowledgeError | null;
 }
 
-const emptyContent = { page: null, document: null, versions: null, references: null, comparison: null, audit: null, preview: null,
-  importApprovals: null, importAttempt: null, importRun: null };
+const emptyDetail = { document: null, versions: null, references: null, comparison: null, governance: null };
+const emptyContent = { ...emptyDetail, page: null, audit: null, preview: null,
+  importApprovals: null, importAttempt: null, importRun: null, governanceResult: null, governanceAttempt: false };
 export const initialKnowledgeState: KnowledgeState = {
   session: null, organization: null, selection: null, directory: null, ...emptyContent, pending: true, error: null,
 };
@@ -100,11 +107,7 @@ export class KnowledgeWorkspace {
         return { directory: available, audit: await this.gateway.audit(next) };
       }
       if (next.document) {
-        const [document, versions, references] = await Promise.all([
-          this.gateway.document(next), this.gateway.versions(next, 0),
-          next.version ? null : this.gateway.references(next, 0),
-        ]);
-        return { directory: available, document, versions, references };
+        return { directory: available, ...await this.detail(next) };
       }
       return { directory: available, page: await this.gateway.documents(next) };
     }, result => this.patch(result));
@@ -143,6 +146,49 @@ export class KnowledgeWorkspace {
     const current = this.state.importRun?.result.id;
     if (current && (byApproval || current !== id)) this.patch({ importRun: null });
     await this.request(() => this.gateway.importStatus(org.id, id, byApproval), importRun => this.patch({ importRun }));
+  }
+
+  async govern(action: KnowledgeGovernanceAction, verdict: KnowledgeReviewVerdict, evidence: string, reason: string) {
+    const { selection, document, governance, pending } = this.state;
+    if (!selection || !document || !governance || pending || selection.view !== "management"
+      || governance.version_id !== document.versionId || governance.revision !== document.revision) return;
+    const command = this.governanceCommand(governance, action, verdict, evidence.trim(), reason.trim());
+    if (!command) return;
+
+    this.patch({ governance: null, governanceResult: null, governanceAttempt: true });
+    await this.request(() => this.gateway.govern(selection, document, command), result => {
+      this.patch({ ...emptyDetail, governanceResult: result, governanceAttempt: false });
+    });
+    if (this.state.selection !== selection) return;
+    if (this.state.error?.status === 403 || this.state.error?.status === 404) this.patch(emptyDetail);
+    if (this.state.governanceResult && this.state.governanceResult.state !== "revoked") {
+      await this.request(() => this.detail({ ...selection, version: document.versionId }), detail => this.patch(detail));
+    }
+  }
+
+  private governanceCommand(controls: KnowledgeGovernanceControls, action: KnowledgeGovernanceAction,
+    verdict: KnowledgeReviewVerdict, evidence: string, reason: string): KnowledgeGovernanceCommand | null {
+    switch (action) {
+      case "review": return controls.review && evidence ? { action, verdict, evidence_ref: evidence } : null;
+      case "approve": return controls.approval_review_id && evidence
+        ? { action, review_id: controls.approval_review_id, evidence_ref: evidence } : null;
+      case "publish": return controls.publication_approval_id
+        ? { action, approval_id: controls.publication_approval_id, audience: "internal" } : null;
+      case "revokeApproval": return controls.revoke_approval_id && reason
+        ? { action, record_id: controls.revoke_approval_id, reason } : null;
+      case "revokePublication": return controls.revoke_publication_id && reason
+        ? { action, record_id: controls.revoke_publication_id, reason } : null;
+    }
+  }
+
+  private async detail(selection: KnowledgeSelection) {
+    const [document, versions, references] = await Promise.all([
+      this.gateway.document(selection), this.gateway.versions(selection, 0),
+      selection.version ? null : this.gateway.references(selection, 0),
+    ]);
+    const controls = selection.view === "management" ? await this.gateway.governance(selection, document.versionId) : null;
+    const governance = controls?.revision === document.revision ? controls : null;
+    return { document, versions, references, governance };
   }
 
   async history(offset: number) {

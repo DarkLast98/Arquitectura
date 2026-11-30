@@ -6,6 +6,10 @@ namespace Aip.Infrastructure.Postgres;
 
 public sealed class PostgresKnowledgeGovernance(DbSession db) : IKnowledgeGovernance
 {
+    public Task<GovernanceControls> Controls(Guid documentId, Guid versionId, CancellationToken cancellation) =>
+        Query<GovernanceControls>("SELECT knowledge.portal_governance_controls(@org,@document,@version)::text", cancellation,
+            ("org", db.OrganizationId), ("document", documentId), ("version", versionId));
+
     public Task<GovernanceResult> Apply(GovernanceCommand command, string correlationId, CancellationToken cancellation) =>
         Query<GovernanceResult>("""
             SELECT knowledge.govern_version(@org, @document, @version, @revision, @operation,

@@ -105,10 +105,84 @@ async function verifyImports() {
   console.log("PASS authorized approval selection, keyboard confirmation, import, idempotent status recovery, duplicate, quarantine and conflict");
 }
 
+async function verifyGovernance(documentId, version) {
+  const architect = await portal("architect");
+  const admin = await portal("admin");
+  const reader = await portal("reader");
+  const doc = `/documents/${documentId}/versions/${version}`;
+  const api = base(org) + doc;
+  const management = origin + `/org/${org}/knowledge` + doc + "?view=management";
+  const stale = await architect.page.context().newPage();
+  const open = page => page.goto(management);
+  const capability = async actor => {
+    const response = await actor.request.get(api + "/governance");
+    assert.equal(response.status(), 200);
+    return response.json();
+  };
+  const command = async (page, name, fields = {}) => {
+    await page.getByRole("button", { name, exact: true }).click();
+    const modal = page.getByRole("dialog", { name, exact: true });
+    await expect(modal).toBeVisible();
+    for (const [label, value] of Object.entries(fields)) await modal.getByLabel(label).fill(value);
+    const response = page.waitForResponse(r => r.url().startsWith(base(org)) && r.request().method() === "POST");
+    await modal.getByRole("button", { name: "Confirmar", exact: true }).click();
+    return response;
+  };
+
+  assert.equal((await reader.request.get(api + "/governance")).status(), 404);
+  assert.equal((await admin.request.get(base(id("b")) + doc + "/governance")).status(), 404);
+  assert.equal((await admin.request.get(base(org) + `/documents/${id("cc1")}/versions/${version}/governance`)).status(), 404);
+  await Promise.all([open(architect.page), open(stale)]);
+  await expect(stale.getByRole("button", { name: "Revisar", exact: true })).toBeVisible();
+  const expected = (await architect.request.get(api + "?view=management")).headers().etag;
+  const reviewed = await command(architect.page, "Revisar", { "Referencia de evidencia verificada": "fixture:f03-review" });
+  assert.equal(reviewed.status(), 201);
+  assert.equal(reviewed.request().headers()["if-match"], expected);
+  const review = await reviewed.json();
+  const rejected = await command(stale, "Revisar", { "Referencia de evidencia verificada": "fixture:f03-review" });
+  assert.equal(rejected.status(), 412);
+  await expect(stale.getByRole("alert")).toContainText("La revisión documental cambió");
+  assert.equal((await capability(architect)).approval_review_id, null);
+  const self = await architect.request.post(api + "/approvals", {
+    headers: { "If-Match": `"${review.revision}"`, "X-CSRF-TOKEN": architect.csrf },
+    data: { review_id: review.id, evidence_ref: "fixture:f03-self-approval" },
+  });
+  assert.equal(self.status(), 403);
+  assert.equal((await self.json()).code, "KH_GOVERNANCE_SEPARATION");
+  await expect(architect.page.getByRole("button", { name: "Aprobar", exact: true })).toHaveCount(0);
+
+  await open(admin.page);
+  const approved = await command(admin.page, "Aprobar", { "Referencia de evidencia verificada": "fixture:f03-approve" });
+  assert.equal(approved.status(), 201);
+  assert.equal((await approved.json()).version_id, version);
+  await open(architect.page);
+  const published = await command(architect.page, "Publicar");
+  assert.equal(published.status(), 201);
+  const visible = await reader.request.get(api);
+  assert.equal(visible.status(), 200);
+  assert.equal((await visible.json()).classification, "restricted");
+
+  await open(admin.page);
+  const revoke = await command(admin.page, "Revocar publicación", { "Motivo de revocación": "Demostración sintética" });
+  assert.equal(revoke.status(), 201);
+  await expect(admin.page.getByRole("region", { name: "Acción de gobierno registrada" })).toContainText("Revocada");
+  await expect(admin.page.getByRole("heading", { name: "Documento sintético de remediación" })).toHaveCount(0);
+  assert.equal((await reader.request.get(api)).status(), 404);
+
+  const alternate = `/documents/${id("cc1")}/versions/${id("cd2")}`;
+  await admin.page.goto(origin + `/org/${org}/knowledge` + alternate + "?view=management");
+  const revokedApproval = await command(admin.page, "Revocar aprobación", { "Motivo de revocación": "Demostración sintética" });
+  assert.equal(revokedApproval.status(), 201);
+  assert.equal((await reader.request.get(base(org) + alternate)).status(), 404);
+  assert.equal((await reader.request.get(base(org) + `/documents/${id("cc1")}/versions/${id("cd1")}`)).status(), 200);
+  console.log("PASS portal review, approval, publication, exact-version revocations, ETags, segregation and restricted documents");
+}
+
 try {
   switch (process.argv[2]) {
     case "--prepare": await prepare(); break;
     case "--import": await verifyImports(); break;
+    case "--governance": await verifyGovernance(process.argv[3], process.argv[4]); break;
     default: throw new Error("Unknown Knowledge command test mode");
   }
 } finally {

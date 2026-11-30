@@ -35,6 +35,37 @@ def verify_portal_import(sql, browser_tests, guid):
     print("PASS one terminal run per approved portal command and no run for conflict", flush=True)
 
 
+def verify_portal_governance(sql, browser_tests, guid):
+    org, admin, architect, reader = (guid(suffix) for suffix in ("a", "1", "2", "3"))
+    doc, version = sql(f"""
+        SELECT d.id,v.id FROM knowledge.documents d JOIN knowledge.document_versions v
+            ON (v.organization_id,v.document_id)=(d.organization_id,d.id)
+        WHERE d.organization_id='{org}' AND d.editorial_key='portal-import';
+        """).stdout.strip().split("|")
+    sql(f"""
+        INSERT INTO knowledge.document_access_policies
+            (organization_id,id,document_id,version_id,subject_id,permission,audience,classification)
+        SELECT '{org}',gen_random_uuid(),'{doc}','{version}',p.subject,p.permission,'internal','restricted'
+        FROM (VALUES ('{architect}'::uuid,'read'),('{architect}','review'),('{architect}','approve'),('{architect}','publish'),
+                     ('{admin}','read'),('{admin}','approve'),('{admin}','revoke'),('{reader}','read')) p(subject,permission);
+        INSERT INTO knowledge.governance_evidence (organization_id,version_id,subject_id,purpose,evidence_ref,verified_at)
+        VALUES ('{org}','{version}','{architect}','review','fixture:f03-review',now()),
+               ('{org}','{version}','{architect}','approve','fixture:f03-self-approval',now()),
+               ('{org}','{version}','{admin}','approve','fixture:f03-approve',now());
+        INSERT INTO knowledge.document_access_policies (organization_id,id,document_id,version_id,subject_id,permission,audience)
+        VALUES ('{org}',gen_random_uuid(),'{guid('cc1')}','{guid('cd2')}','{admin}','revoke','internal');
+        """)
+    browser_tests("--governance", doc, version, script="knowledge-commands.mjs")
+    facts = sql(f"""
+        SELECT count(*) FROM knowledge.document_reviews WHERE version_id='{version}';
+        SELECT count(*) FROM knowledge.document_approvals WHERE version_id='{version}';
+        SELECT (revoked_at IS NOT NULL) FROM knowledge.document_publications WHERE version_id='{version}';
+        SELECT (revoked_at IS NOT NULL) FROM knowledge.document_approvals WHERE version_id='{guid('cd2')}';
+        """).stdout.splitlines()
+    assert facts == ["1", "1", "t", "t"], facts
+    print("PASS exact governance facts, no stale write and both revocations", flush=True)
+
+
 def verify_portal(sql, browser_tests, guid):
     org, admin, architect, reader, source, run, authority = (
         guid(s) for s in ("a", "1", "2", "3", "3a2", "5a2", "8a1")
@@ -121,3 +152,4 @@ click A "https://fixture.invalid/untrusted"
         """)
     browser_tests(script="knowledge-portal.mjs")
     verify_portal_import(sql, browser_tests, guid)
+    verify_portal_governance(sql, browser_tests, guid)

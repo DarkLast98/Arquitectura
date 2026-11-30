@@ -1,7 +1,10 @@
-import { Component, computed, inject, signal } from "@angular/core";
+import { ChangeDetectorRef, Component, computed, inject, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { initialKnowledgeState, KnowledgeWorkspace } from "./application/knowledge-workspace";
-import type { KnowledgeCategory, KnowledgeLocale, KnowledgeSection, KnowledgeSelection, KnowledgeView } from "./domain/knowledge-document";
+import type {
+  KnowledgeCategory, KnowledgeGovernanceAction, KnowledgeGovernanceControls, KnowledgeLocale, KnowledgeReviewVerdict,
+  KnowledgeSection, KnowledgeSelection, KnowledgeView,
+} from "./domain/knowledge-document";
 import { markdownBlocks } from "./domain/knowledge-document";
 import { KNOWLEDGE } from "./knowledge-token";
 
@@ -42,6 +45,14 @@ const messages = {
     importConflict: "La edición entra en conflicto con una versión registrada. Revisa una nueva previsualización.",
     importInvalidApproval: "La aprobación dejó de estar disponible. Actualiza la lista de aprobaciones.",
     importUncertain: "Consulta el estado por aprobación antes de volver a ejecutar.", reloadApprovals: "Actualizar aprobaciones",
+    governance: "Gobierno de la versión", review: "Revisar", approve: "Aprobar", publish: "Publicar",
+    revokeApproval: "Revocar aprobación", revokePublication: "Revocar publicación", revoked: "Revocada",
+    evidenceRef: "Referencia de evidencia verificada", verdict: "Dictamen", accepted: "Aceptar", rejected: "Rechazar",
+    reason: "Motivo de revocación", governanceRecorded: "Acción de gobierno registrada", documentList: "Volver a documentos",
+    governanceStale: "La revisión documental cambió. Recarga la versión antes de decidir.",
+    governanceEvidence: "La referencia de evidencia debe estar verificada para esta acción y versión.",
+    governanceSeparation: "La política de segregación impide realizar esta acción con tu perfil.",
+    governanceConflict: "El estado de la versión cambió o impide esta acción. Recarga la versión.",
   },
   "en-US": {
     catalog: "Architecture catalog", documents: "Documents", organization: "Organization",
@@ -79,6 +90,14 @@ const messages = {
     importConflict: "The edition conflicts with an existing version. Review a new preview.",
     importInvalidApproval: "The approval is no longer available. Refresh the list of approvals.",
     importUncertain: "Check the status by approval before executing again.", reloadApprovals: "Refresh approvals",
+    governance: "Version governance", review: "Review", approve: "Approve", publish: "Publish",
+    revokeApproval: "Revoke approval", revokePublication: "Revoke publication", revoked: "Revoked",
+    evidenceRef: "Verified evidence reference", verdict: "Verdict", accepted: "Accept", rejected: "Reject",
+    reason: "Revocation reason", governanceRecorded: "Governance action recorded", documentList: "Back to documents",
+    governanceStale: "The document revision changed. Reload the version before deciding.",
+    governanceEvidence: "The evidence reference must be verified for this action and version.",
+    governanceSeparation: "The separation-of-duties policy prevents this action for your account.",
+    governanceConflict: "The version state changed or prevents this action. Reload the version.",
   },
 } as const;
 
@@ -92,6 +111,7 @@ const sections: KnowledgeSection[] = ["documents", "decisions", "agents", "previ
 })
 export class KnowledgeApp {
   private readonly gateway = inject(KNOWLEDGE);
+  private readonly changeDetector = inject(ChangeDetectorRef);
   protected readonly state = signal(initialKnowledgeState);
   private readonly workspace = new KnowledgeWorkspace(this.gateway, state => this.state.set(state));
   private readonly initial = this.readRoute();
@@ -139,6 +159,11 @@ export class KnowledgeApp {
       case "KH_IMPORT_PREVIEW_CHANGED": return this.text().importDrift;
       case "KH_IMPORT_EDITION_CONFLICT": return this.text().importConflict;
       case "KH_IMPORT_APPROVAL_INVALID": return this.text().importInvalidApproval;
+      case "KH_GOVERNANCE_STALE": return this.text().governanceStale;
+      case "KH_GOVERNANCE_EVIDENCE_REQUIRED": return this.text().governanceEvidence;
+      case "KH_GOVERNANCE_SEPARATION": return this.text().governanceSeparation;
+      case "KH_GOVERNANCE_CONFLICT": case "KH_GOVERNANCE_REVIEW_REQUIRED": case "KH_GOVERNANCE_APPROVAL_REQUIRED":
+        return this.text().governanceConflict;
     }
     switch (error?.status) {
       case 401: return this.text().required;
@@ -160,6 +185,10 @@ export class KnowledgeApp {
   protected approvalId = "";
   protected lookupKind = "run";
   protected lookupId = "";
+  protected governanceAction: KnowledgeGovernanceAction | null = null;
+  protected governanceEvidence = "";
+  protected governanceVerdict: KnowledgeReviewVerdict = "accepted";
+  protected governanceReason = "";
   protected readonly uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 
   constructor() {
@@ -231,6 +260,31 @@ export class KnowledgeApp {
     if (new RegExp("^" + this.uuidPattern + "$").test(id)) void this.workspace.importStatus(id, byApproval);
   }
 
+  protected governanceActions(controls: KnowledgeGovernanceControls): KnowledgeGovernanceAction[] {
+    const actions: KnowledgeGovernanceAction[] = [];
+    if (controls.review) actions.push("review");
+    if (controls.approval_review_id) actions.push("approve");
+    if (controls.publication_approval_id) actions.push("publish");
+    if (controls.revoke_approval_id) actions.push("revokeApproval");
+    if (controls.revoke_publication_id) actions.push("revokePublication");
+    return actions;
+  }
+
+  protected startGovernance(action: KnowledgeGovernanceAction, dialog: HTMLDialogElement) {
+    this.governanceAction = action;
+    this.governanceEvidence = this.governanceReason = "";
+    this.governanceVerdict = "accepted";
+    this.changeDetector.detectChanges();
+    this.confirmCommand(dialog);
+  }
+
+  protected completeGovernance(dialog: HTMLDialogElement) {
+    const action = this.governanceAction;
+    this.governanceAction = null;
+    if (action && dialog.returnValue === "confirm")
+      void this.workspace.govern(action, this.governanceVerdict, this.governanceEvidence, this.governanceReason);
+  }
+
   private previewPaths() {
     return this.paths.split(/\r?\n/).map(path => path.trim()).filter(Boolean);
   }
@@ -239,7 +293,7 @@ export class KnowledgeApp {
     switch (value) {
       case "draft": case "in_review": case "approved": case "published": case "superseded":
       case "new": case "duplicate": case "conflict": case "quarantined":
-      case "running": case "succeeded": case "staged": case "skipped":
+      case "running": case "succeeded": case "staged": case "skipped": case "revoked":
         return this.text()[value];
       case "failed": return this.text().failed_run;
       case "pending": return this.text().pending_item;

@@ -12,12 +12,25 @@ public static class KnowledgeGovernanceEndpoints
     {
         var knowledge = app.MapGroup("/api/v1/organizations/{organizationId}/knowledge").RequireAuthorization();
         var versions = knowledge.MapGroup("/documents/{id}/versions/{versionId}");
+        versions.MapGet("/governance", Controls);
         versions.MapPost("/reviews", Command(GovernanceOperation.Review));
         versions.MapPost("/approvals", Command(GovernanceOperation.Approve));
         versions.MapPost("/publications", Command(GovernanceOperation.Publish));
         versions.MapPost("/approvals/{recordId}/revoke", Command(GovernanceOperation.RevokeApproval));
         versions.MapPost("/publications/{recordId}/revoke", Command(GovernanceOperation.RevokePublication));
         knowledge.MapGet("/audit-events", Audit);
+    }
+
+    private static async Task<IResult> Controls(string organizationId, string id, string versionId, HttpContext context,
+        KnowledgeGovernance governance)
+    {
+        try
+        {
+            var controls = await governance.Controls(Actor(context), Id(organizationId, "organizationId"),
+                Id(id, "id"), Id(versionId, "versionId"), context.RequestAborted);
+            return Results.Ok(controls);
+        }
+        catch (GovernanceFault fault) { throw Problem(fault); }
     }
 
     private static Delegate Command(GovernanceOperation operation) =>

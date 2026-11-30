@@ -2,6 +2,7 @@ import { KnowledgeError, type KnowledgeDirectory, type KnowledgeGateway } from "
 import type { Page, Session } from "../domain/catalog-model";
 import type {
   KnowledgeAuditEvent, KnowledgeCapabilities, KnowledgeCategory, KnowledgeCollection, KnowledgeDetail, KnowledgeDocument,
+  KnowledgeGovernanceCommand, KnowledgeGovernanceControls, KnowledgeGovernanceResult,
   KnowledgeImportApproval, KnowledgeImportDetails, KnowledgeImportResult,
   KnowledgePreview, KnowledgePreviewRequest, KnowledgeReference, KnowledgeSelection,
 } from "../domain/knowledge-document";
@@ -111,6 +112,31 @@ export class HttpKnowledgeGateway implements KnowledgeGateway {
     return this.request<KnowledgeImportDetails>(this.base(org) + "/synchronizations" + resource + "/result");
   }
 
+  governance(selection: KnowledgeSelection, version: string) {
+    return this.request<KnowledgeGovernanceControls>(this.versionPath(selection, version) + "/governance");
+  }
+
+  govern(selection: KnowledgeSelection, version: KnowledgeDetail, command: KnowledgeGovernanceCommand) {
+    const base = this.versionPath(selection, version.versionId);
+    const headers = { "If-Match": `"${version.revision}"` };
+    switch (command.action) {
+      case "review": return this.request<KnowledgeGovernanceResult>(base + "/reviews", {
+        verdict: command.verdict, evidence_ref: command.evidence_ref,
+      }, headers);
+      case "approve": return this.request<KnowledgeGovernanceResult>(base + "/approvals", {
+        review_id: command.review_id, evidence_ref: command.evidence_ref,
+      }, headers);
+      case "publish": return this.request<KnowledgeGovernanceResult>(base + "/publications", {
+        approval_id: command.approval_id, audience: command.audience,
+      }, headers);
+      case "revokeApproval": case "revokePublication": {
+        const resource = command.action === "revokeApproval" ? "/approvals/" : "/publications/";
+        return this.request<KnowledgeGovernanceResult>(base + resource + encodeURIComponent(command.record_id) + "/revoke",
+          { reason: command.reason }, headers);
+      }
+    }
+  }
+
   private async directoryItems<T>(selection: KnowledgeSelection, route: string) {
     const items: T[] = [];
     for (let offset = 0; offset <= 10000; offset += 100) {
@@ -141,6 +167,10 @@ export class HttpKnowledgeGateway implements KnowledgeGateway {
 
   private documentPath(selection: KnowledgeSelection) {
     return this.base(selection.organization!) + "/documents/" + encodeURIComponent(selection.document!);
+  }
+
+  private versionPath(selection: KnowledgeSelection, version: string) {
+    return this.documentPath(selection) + "/versions/" + encodeURIComponent(version);
   }
 
   private query(selection: KnowledgeSelection, offset: number, localized = false) {

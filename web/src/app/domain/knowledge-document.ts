@@ -78,6 +78,26 @@ export interface KnowledgeImportDetails {
   items: { path: string; state: string; content_sha256: string | null; error_code: string | null }[];
 }
 
+export interface KnowledgeGovernanceControls {
+  version_id: string;
+  revision: number;
+  review: boolean;
+  approval_review_id: string | null;
+  publication_approval_id: string | null;
+  revoke_approval_id: string | null;
+  revoke_publication_id: string | null;
+}
+
+export type KnowledgeGovernanceAction = "review" | "approve" | "publish" | "revokeApproval" | "revokePublication";
+export type KnowledgeReviewVerdict = "accepted" | "rejected";
+export type KnowledgeGovernanceCommand =
+  | { action: "review"; verdict: KnowledgeReviewVerdict; evidence_ref: string }
+  | { action: "approve"; review_id: string; evidence_ref: string }
+  | { action: "publish"; approval_id: string; audience: "internal" }
+  | { action: "revokeApproval" | "revokePublication"; record_id: string; reason: string };
+
+export interface KnowledgeGovernanceResult { id: string; version_id: string; revision: number; state: string }
+
 export interface KnowledgeDetail extends KnowledgeDocument {
   markdown: string;
   repository: string;

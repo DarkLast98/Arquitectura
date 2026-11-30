@@ -43,7 +43,8 @@
     <div class="message error" role="alert">
       {{ errorMessage() }}
       @if (error.correlation) { <span>{{ text().reference }} {{ error.correlation }}</span> }
-      @if (state().session?.username && (error.status === 0 || error.status === 503) && !state().importAttempt) {
+      @if (state().session?.username && !state().importAttempt
+          && (error.status === 0 || error.status === 503 || state().governanceAttempt)) {
         <button type="button" (click)="retry()">{{ text().retry }}</button>
       }
     </div>
@@ -51,6 +52,15 @@
 
   @if (state().pending) {
     <p role="status">{{ text().loading }}</p>
+  }
+  @if (state().governanceResult; as result) {
+    <section class="panel" aria-labelledby="governance-result-title">
+      <h2 id="governance-result-title">{{ text().governanceRecorded }}</h2>
+      <p role="status">{{ status(result.state) }} · {{ text().revision }} {{ result.revision }}</p>
+      @if (result.state === 'revoked') {
+        <a [href]="url({section: 'documents', document: undefined, version: undefined})">{{ text().documentList }}</a>
+      }
+    </section>
   }
   @if (!state().session?.username && !state().pending) {
     <button type="button" (click)="signIn()">{{ text().signin }}</button>
@@ -65,6 +75,53 @@
         <div><dt>{{ text().classification }}</dt><dd>{{ text()[document.classification] }}</dd></div>
       </dl>
       <p>{{ status(document.status) }}</p>
+      @if (state().governance; as controls) {
+        @if (governanceActions(controls); as actions) {
+          @if (actions.length) {
+            <section aria-labelledby="version-governance-title" class="detail-section">
+              <h3 id="version-governance-title">{{ text().governance }}</h3>
+              <div class="command-actions">
+                @for (action of actions; track action) {
+                  <button type="button" [disabled]="state().pending"
+                          (click)="startGovernance(action, governanceDialog)">{{ text()[action] }}</button>
+                }
+              </div>
+              <dialog #governanceDialog aria-labelledby="governance-confirm-title"
+                      aria-describedby="governance-confirm-edition" (close)="completeGovernance(governanceDialog)">
+                @if (governanceAction; as action) {
+                  <h3 id="governance-confirm-title">{{ text()[action] }}</h3>
+                  <p id="governance-confirm-edition" [attr.lang]="document.language">{{ document.title }} · {{ document.version }} · {{ document.language }}</p>
+                  <form method="dialog" ngNoForm>
+                    @if (action === 'review') {
+                      <label>{{ text().verdict }}
+                        <select [(ngModel)]="governanceVerdict">
+                          <option value="accepted">{{ text().accepted }}</option>
+                          <option value="rejected">{{ text().rejected }}</option>
+                        </select>
+                      </label>
+                    }
+                    @if (action === 'review' || action === 'approve') {
+                      <label>{{ text().evidenceRef }}
+                        <input [(ngModel)]="governanceEvidence" maxlength="512" required />
+                      </label>
+                    }
+                    @if (action === 'revokeApproval' || action === 'revokePublication') {
+                      <label>{{ text().reason }}
+                        <textarea [(ngModel)]="governanceReason" maxlength="512" required rows="3"></textarea>
+                      </label>
+                    }
+                    <div class="command-actions">
+                      <button value="cancel" formnovalidate autofocus>{{ text().cancel }}</button>
+                      <button value="confirm" [disabled]="((action === 'review' || action === 'approve') && !governanceEvidence.trim())
+                        || ((action === 'revokeApproval' || action === 'revokePublication') && !governanceReason.trim())">{{ text().confirm }}</button>
+                    </div>
+                  </form>
+                }
+              </dialog>
+            </section>
+          }
+        }
+      }
       <section [attr.aria-label]="text().provenance">
         <h3>{{ text().provenance }}</h3>
         <dl class="provenance">
