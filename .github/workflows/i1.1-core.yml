@@ -15,6 +15,21 @@ jobs:
         with:
           global-json-file: global.json
       - run: python3 scripts/check-architecture.py
+      - run: bash -n scripts/sync-aip.sh
       - run: dotnet restore Aip.slnx --locked-mode
       - run: dotnet build Aip.slnx --no-restore -c Release
       - run: dotnet test Aip.slnx --no-build --no-restore -c Release --logger "console;verbosity=normal"
+  portal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.19.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci
+      - run: npm --prefix web run test:core
+      - run: mkdir -p .local/web-unit && npm --prefix web run test:unit
+      - run: npm --prefix web run build
