@@ -2,10 +2,13 @@ import { ChangeDetectorRef, Component, computed, inject, signal } from "@angular
 import { FormsModule } from "@angular/forms";
 import { initialKnowledgeState, KnowledgeWorkspace } from "./application/knowledge-workspace";
 import type {
-  KnowledgeCategory, KnowledgeGovernanceAction, KnowledgeGovernanceControls, KnowledgeLocale, KnowledgeReviewVerdict,
+  KnowledgeCategory, KnowledgeDocument, KnowledgeGovernanceAction, KnowledgeGovernanceControls, KnowledgeLocale, KnowledgeReviewVerdict,
   KnowledgeSection, KnowledgeSelection, KnowledgeView,
 } from "./domain/knowledge-document";
-import { markdownBlocks } from "./domain/knowledge-document";
+import { documentaryFacts } from "./domain/knowledge-document";
+import { KnowledgeShell } from "./knowledge/knowledge-shell";
+import { KnowledgeMarkdown } from "./knowledge/knowledge-markdown";
+import { KnowledgePagination } from "./knowledge/knowledge-pagination";
 import { KNOWLEDGE } from "./knowledge-token";
 
 const messages = {
@@ -55,6 +58,21 @@ const messages = {
     governanceConflict: "El estado de la versión cambió o impide esta acción. Recarga la versión.",
     auditActor: "ID del actor", auditResource: "ID del recurso", auditFrom: "Desde (hora local)", auditTo: "Hasta (hora local)",
     auditDateOrder: "La fecha desde debe ser anterior o igual a la fecha hasta.",
+    home: "Inicio", collections: "Colecciones", searchSection: "Búsqueda", access: "Acceso", breadcrumb: "Ruta de navegación",
+    openDocuments: "Explorar catálogo", openCollections: "Ver agrupaciones", openDecisions: "Consultar decisiones",
+    openAgents: "Abrir fichas", openPreview: "Preparar selección", openImports: "Ver aprobaciones vigentes", openAudit: "Consultar eventos",
+    collectionEmpty: "No hay colecciones visibles", collectionContents: "Documentos de la colección", catalogTotal: "Documentos visibles",
+    resourceType: "Tipo documental", standardDocument: "Documento", decisionType: "ADR", agentType: "Ficha de agente",
+    decisionState: "Estado de la decisión", decisionUnknown: "Sin evidencia de decisión", editorial: "Estado editorial",
+    agentTechnical: "Estado técnico", verifiedSkills: "Skills verificadas", unverified: "No verificado", owner: "Propietario declarado",
+    purpose: "Propósito declarado", office: "Oficina declarada", documentId: "ID documental", versionId: "ID de versión",
+    toc: "Tabla de contenido", documentTable: "Tabla del documento", diagramFallback: "El diagrama se muestra como código de texto.",
+    freshnessUnknown: "Vigencia de la fuente sin verificar", hashMissing: "Integridad no verificada", pagination: "Paginación",
+    backToList: "Volver al listado", accessRole: "Rol de la sesión", canPreview: "Previsualizar", read: "Consulta documental",
+    reader: "Lector", architect: "Arquitecto", organization_admin: "Administración de organización",
+    accessGranted: "Habilitado", accessUnavailable: "Sin capacidad efectiva", throttled: "Demasiadas solicitudes. Espera y vuelve a consultar.",
+    stageSource: "Fuente y selección", stagePreview: "Resultado de previsualización", stageApproval: "Aprobación y confirmación",
+    stageResult: "Estado de ejecución", selectCollection: "Selecciona una colección para consultar sus documentos.",
   },
   "en-US": {
     catalog: "Architecture catalog", documents: "Documents", organization: "Organization",
@@ -102,14 +120,37 @@ const messages = {
     governanceConflict: "The version state changed or prevents this action. Reload the version.",
     auditActor: "Actor ID", auditResource: "Resource ID", auditFrom: "From (local time)", auditTo: "To (local time)",
     auditDateOrder: "The start date must be on or before the end date.",
+    home: "Home", collections: "Collections", searchSection: "Search", access: "Access", breadcrumb: "Breadcrumb",
+    openDocuments: "Explore the catalog", openCollections: "Browse groups", openDecisions: "Review records",
+    openAgents: "Open profiles", openPreview: "Prepare selection", openImports: "View current approvals", openAudit: "Review events",
+    collectionEmpty: "No visible collections", collectionContents: "Collection documents", catalogTotal: "Visible documents",
+    resourceType: "Document type", standardDocument: "Document", decisionType: "ADR", agentType: "Agent profile",
+    decisionState: "Decision status", decisionUnknown: "No decision evidence", editorial: "Editorial status",
+    agentTechnical: "Technical status", verifiedSkills: "Verified skills", unverified: "Unverified", owner: "Declared owner",
+    purpose: "Declared purpose", office: "Declared office", documentId: "Document ID", versionId: "Version ID",
+    toc: "Contents", documentTable: "Document table", diagramFallback: "This diagram is shown as text code.",
+    freshnessUnknown: "Source freshness unverified", hashMissing: "Integrity unverified", pagination: "Pagination",
+    backToList: "Back to listing", accessRole: "Session role", canPreview: "Preview", read: "Document access",
+    reader: "Reader", architect: "Architect", organization_admin: "Organization administration",
+    accessGranted: "Enabled", accessUnavailable: "No effective capability", throttled: "Too many requests. Wait and reload.",
+    stageSource: "Source and selection", stagePreview: "Preview result", stageApproval: "Approval and confirmation",
+    stageResult: "Execution status", selectCollection: "Select a collection to browse its documents.",
   },
 } as const;
 
-const sections: KnowledgeSection[] = ["documents", "decisions", "agents", "preview", "imports", "audit"];
+const sectionIcons: Record<KnowledgeSection, string> = {
+  home: "⌂", documents: "▤", collections: "▦", decisions: "◇", agents: "✳", search: "⌕",
+  preview: "↗", imports: "⇄", audit: "☷", access: "◈",
+};
+const sections = Object.keys(sectionIcons) as KnowledgeSection[];
+const shortcuts = {
+  documents: "openDocuments", collections: "openCollections", decisions: "openDecisions", agents: "openAgents",
+  preview: "openPreview", imports: "openImports", audit: "openAudit",
+} as const;
 
 @Component({
   selector: "aip-root",
-  imports: [FormsModule],
+  imports: [FormsModule, KnowledgeShell, KnowledgeMarkdown, KnowledgePagination],
   templateUrl: "./knowledge-app.html",
   styleUrl: "./knowledge-app.css",
 })
@@ -122,7 +163,7 @@ export class KnowledgeApp {
   protected readonly selection = computed(() => this.state().selection ?? this.initial);
   protected readonly locale = computed(() => this.selection().locale);
   protected readonly text = computed(() => messages[this.locale()]);
-  protected readonly blocks = computed(() => markdownBlocks(this.state().document?.markdown ?? ""));
+  protected readonly facts = computed(() => documentaryFacts(this.state().document?.markdown ?? ""));
   protected readonly navigation = computed(() => sections.filter(section => {
     const capabilities = this.state().directory?.capabilities;
     if (section === "audit") return !!capabilities?.audit;
@@ -130,6 +171,13 @@ export class KnowledgeApp {
     if (section === "imports") return !!capabilities?.import;
     return true;
   }));
+  protected readonly navLinks = computed(() => this.navigation().map(section => ({ label: this.sectionLabel(section),
+    href: this.sectionUrl(section), symbol: sectionIcons[section], current: section === this.selection().section })));
+  protected readonly homeLinks = computed(() => this.navigation().flatMap(section => {
+    const action = shortcuts[section as keyof typeof shortcuts];
+    return action ? [{ section, title: this.sectionLabel(section), icon: sectionIcons[section], action: this.text()[action] }] : [];
+  }));
+  protected readonly selectedCollection = computed(() => this.state().directory?.collections.find(item => item.id === this.selection().collection));
   protected readonly categories = computed(() => {
     const categories = this.state().directory?.categories ?? [];
     const visible = new Set(categories.map(category => category.id));
@@ -175,6 +223,7 @@ export class KnowledgeApp {
       case 404: return this.text().missing;
       case 409: case 412: return this.text().stale;
       case 400: case 413: case 422: return this.text().invalid;
+      case 429: return this.text().throttled;
       case 503: return this.text().unavailable;
       default: return this.text().failed;
     }
@@ -328,6 +377,33 @@ export class KnowledgeApp {
     return new Intl.DateTimeFormat(this.locale(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
   }
 
+  protected sectionLabel(section: KnowledgeSection) {
+    return section === "search" ? this.text().searchSection : this.text()[section];
+  }
+
+  protected sectionUrl(section: KnowledgeSection) {
+    return this.url({ section, document: undefined, version: undefined, search: "", category: "", collection: "",
+      offset: 0, view: "published", audit: undefined });
+  }
+
+  protected categoryInfo(document: KnowledgeDocument) {
+    return this.state().directory?.categories.find(item => item.id === document.categoryId);
+  }
+
+  protected typeOf(document: KnowledgeDocument) {
+    const slug = this.categoryInfo(document)?.slug;
+    if (slug === "adr" || this.selection().section === "decisions") return "decisionType";
+    if (slug === "agents" || this.selection().section === "agents") return "agentType";
+    return "standardDocument";
+  }
+
+  protected hasSnapshotHash(value: string) { return /^[0-9a-f]{64}$/i.test(value); }
+  protected readonly hasCollectionFilter = computed(() => ["home", "documents", "search", "collections"].includes(this.selection().section));
+  protected readonly canReload = computed(() => {
+    const error = this.state().error;
+    return !!error && !this.state().importAttempt && (error.status === 0 || error.status === 429 || error.status >= 500 || this.state().governanceAttempt);
+  });
+
   private localDateInput(value?: string) {
     if (!value) return "";
     const date = new Date(value);
@@ -344,7 +420,7 @@ export class KnowledgeApp {
       path += "/documents/" + encodeURIComponent(route.document);
       if (route.version) path += "/versions/" + encodeURIComponent(route.version);
       if (route.section !== "documents") query.set("section", route.section);
-    } else if (route.section !== "documents") {
+    } else if (route.section !== "home") {
       path += "/" + route.section;
     }
     if (route.search) query.set("q", route.search);
@@ -380,12 +456,12 @@ export class KnowledgeApp {
 
   private readRoute(): KnowledgeSelection {
     const url = new URL(location.href);
-    const path = /^(?:\/org\/([^/]+))?\/knowledge(?:\/(documents|decisions|agents|preview|imports|audit))?(?:\/([^/]+))?(?:\/versions\/([^/]+))?\/?$/.exec(url.pathname);
+    const path = /^(?:\/org\/([^/]+))?\/knowledge(?:\/(home|documents|collections|decisions|agents|search|preview|imports|audit|access))?(?:\/([^/]+))?(?:\/versions\/([^/]+))?\/?$/.exec(url.pathname);
     const query = url.searchParams;
     const section = (query.get("section") ?? path?.[2]) as KnowledgeSection;
     const offset = Number(query.get("offset"));
     return {
-      organization: path?.[1], section: sections.includes(section) ? section : "documents",
+      organization: path?.[1], section: sections.includes(section) ? section : path?.[3] ? "documents" : "home",
       document: path?.[3], version: path?.[4], search: query.get("q")?.slice(0, section === "audit" ? 512 : 128) ?? "",
       category: query.get("category") ?? "", collection: query.get("collection") ?? "",
       offset: Number.isInteger(offset) && offset > 0 && offset <= 10000 ? offset : 0,

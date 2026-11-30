@@ -73,6 +73,10 @@ def verify_portal(sql, browser_tests, guid):
     commit = "a" * 40
     diagrams = """# Muestra de arquitectura
 
+| Criterio | Evidencia |
+| --- | --- |
+| Trazabilidad | Snapshot sintético |
+
 ~~~mermaid
 flowchart TD
 A[Portal] --> B[Catálogo]

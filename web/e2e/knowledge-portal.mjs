@@ -32,6 +32,8 @@ try {
   await expect(adr).toBeVisible();
   await expect(page.getByRole("link", { name: "Auditoría" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Previsualizar importación" })).toHaveCount(0);
+  const sidebar = page.getByRole("navigation", { name: "Navegación de conocimiento" });
+  await expect(sidebar.getByRole("link", { name: "Inicio" })).toHaveAttribute("aria-current", "page");
   const categories = await get(reader, "/categories?language=en-US&limit=1");
   assert.equal(categories.total, 2);
   assert.deepEqual(Object.keys(categories.items[0]).sort(), ["id", "label", "parent_id", "slug"]);
@@ -40,6 +42,18 @@ try {
   assert.equal((await get(reader, "/documents?collection_id=" + id("cb2"))).total, 0);
   assert.equal((await get(reader, "/decisions")).total, 1);
   assert.equal((await get(reader, "/agents")).total, 1);
+  await sidebar.getByRole("link", { name: "Colecciones" }).click();
+  await page.getByRole("link", { name: "Selección sintética" }).click();
+  await expect(page.getByText("Documentos visibles")).toContainText("1");
+  await expect(adr).toBeVisible();
+  await sidebar.getByRole("link", { name: "Acceso" }).click();
+  await expect(page.getByText("Rol de la sesión")).toBeVisible();
+  await expect(page.getByText("Sin capacidad efectiva")).toHaveCount(3);
+  await sidebar.getByRole("link", { name: "Búsqueda" }).click();
+  await page.getByLabel("Buscar documentos").fill("Término inexistente");
+  await page.getByRole("button", { name: "Buscar", exact: true }).click();
+  await expect(page.getByText("No hay documentos disponibles")).toBeVisible();
+  await sidebar.getByRole("link", { name: "Documentos", exact: true }).click();
   await page.getByLabel("Colección").selectOption(id("cb1"));
   await page.getByRole("button", { name: "Buscar", exact: true }).click();
   await expect(adr).toBeVisible();
@@ -54,9 +68,15 @@ try {
   page.on("request", request => requests.push(request.url()));
   await adr.click();
   await expect(page.getByRole("heading", { name: "ADR sintético", level: 2 })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Estado de la decisión" })).toContainText("Sin evidencia de decisión");
+  await expect(page.getByText("Vigencia de la fuente sin verificar")).toBeVisible();
+  await page.getByRole("navigation", { name: "Tabla de contenido" }).getByRole("link", { name: "Muestra de arquitectura" }).click();
+  await expect(page.getByRole("heading", { name: "Muestra de arquitectura" })).toBeFocused();
+  await expect(page.getByRole("table").getByRole("columnheader", { name: "Evidencia" })).toBeVisible();
   await expect(page.getByRole("figure")).toContainText("Portal");
   await expect(page.getByRole("figure")).toContainText("Catálogo");
   await expect(page.getByRole("region", { name: "Contenido" })).toContainText("click A");
+  await expect(page.getByText("El diagrama se muestra como código de texto.")).toBeVisible();
   assert.equal(requests.some(url => url.includes("fixture.invalid")), false);
   await expect(page.getByRole("heading", { name: "Referencias" })).toBeVisible();
   await page.getByLabel("Comparar con otra versión").selectOption(id("cd2"));
@@ -111,6 +131,10 @@ try {
   await expect(page.getByRole("alert")).toContainText("synthetic-portal-retry");
   await page.getByRole("button", { name: "Reload" }).click();
   await expect(page.getByRole("link", { name: "Ficha de agente sintética" })).toBeVisible();
+  await page.getByRole("link", { name: "Agents", exact: true }).click();
+  await page.getByRole("link", { name: "Ficha de agente sintética" }).click();
+  await expect(page.getByRole("region", { name: "Agent profile" })).toContainText("Unverified");
+  await expect(page.getByRole("region", { name: "Agent profile" })).toContainText("Unknown");
   console.log("PASS authorized audit, bounded results and recovery after a temporary read failure");
 } finally {
   await browser.close();

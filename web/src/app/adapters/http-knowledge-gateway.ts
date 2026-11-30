@@ -62,8 +62,9 @@ export class HttpKnowledgeGateway implements KnowledgeGateway {
     const query = this.query(selection, selection.offset);
     if (selection.search) query.set("q", selection.search);
     if (selection.category) query.set("category_id", selection.category);
-    if (selection.collection && selection.section === "documents") query.set("collection_id", selection.collection);
-    return this.summaries(this.base(selection.organization!) + "/" + selection.section + "?" + query);
+    const listing = selection.section === "decisions" || selection.section === "agents" ? selection.section : "documents";
+    if (selection.collection && listing === "documents") query.set("collection_id", selection.collection);
+    return this.summaries(this.base(selection.organization!) + "/" + listing + "?" + query);
   }
 
   async document(selection: KnowledgeSelection): Promise<KnowledgeDetail> {

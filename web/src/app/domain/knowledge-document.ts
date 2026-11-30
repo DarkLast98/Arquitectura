@@ -10,7 +10,7 @@ export interface KnowledgeDocument {
 }
 
 export type KnowledgeListing = "documents" | "decisions" | "agents";
-export type KnowledgeSection = KnowledgeListing | "preview" | "imports" | "audit";
+export type KnowledgeSection = KnowledgeListing | "home" | "collections" | "search" | "preview" | "imports" | "audit" | "access";
 export type KnowledgeLocale = "es-CO" | "en-US";
 export type KnowledgeView = "published" | "management";
 export interface KnowledgeSelection {
@@ -116,9 +116,26 @@ export interface KnowledgeDetail extends KnowledgeDocument {
 
 export interface DiagramEdge { from: string; to: string; label: string }
 export interface MarkdownBlock {
-  kind: "heading" | "paragraph" | "code" | "diagram";
+  kind: "heading" | "paragraph" | "code" | "diagram" | "table";
   text: string;
   edges?: DiagramEdge[];
+  columns?: string[];
+  rows?: string[][];
+  diagramFallback?: boolean;
+}
+
+export function documentaryFacts(markdown: string) {
+  const frontMatter = /^---\r?\n([\s\S]{0,8192}?)\r?\n---(?:\r?\n|$)/.exec(markdown);
+  const body = frontMatter ? markdown.slice(frontMatter[0].length) : markdown;
+  const owner = /^owner:\s*([0-9a-f-]{36})\s*$/im.exec(frontMatter?.[1] ?? "")?.[1];
+  const section = (labels: string[]) => {
+    const heading = new RegExp(`^#{1,6}\\s+(?:${labels.join("|")})\\s*:?\\r?$`, "im").exec(body);
+    if (!heading) return undefined;
+    const remaining = body.slice(heading.index + heading[0].length).trim();
+    const value = remaining.split(/^#{1,6}\s+/m, 1)[0].trim();
+    return value.length <= 600 ? value || undefined : undefined;
+  };
+  return { body, owner, purpose: section(["propósito", "purpose", "misión", "mission"]), office: section(["oficina", "office"]) };
 }
 
 // Interpret a small Mermaid subset as text nodes and edges. No renderer executes the source.
@@ -155,6 +172,8 @@ export function diagramEdges(source: string): DiagramEdge[] | null {
 // Only these blocks are rendered. Their contents are always interpolated as text.
 export function markdownBlocks(markdown: string): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = [];
+  const lines = markdown.split(/\r\n|\n|\r/);
+  const cells = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map(cell => cell.trim());
   let paragraph: string[] = [];
   let code: string[] | null = null;
   let diagram = false;
@@ -162,17 +181,35 @@ export function markdownBlocks(markdown: string): MarkdownBlock[] {
     if (paragraph.length > 0) blocks.push({ kind: "paragraph", text: paragraph.join("\n") });
     paragraph = [];
   };
-  for (const line of markdown.split(/\r\n|\n|\r/)) {
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
     if (code !== null) {
       if (/^```\s*$/.test(line)) {
         const text = code.join("\n");
         const edges = diagram ? diagramEdges(text) : null;
-        blocks.push(edges ? { kind: "diagram", text, edges } : { kind: "code", text });
+        blocks.push(edges ? { kind: "diagram", text, edges } : { kind: "code", text, diagramFallback: diagram });
         code = null;
       } else {
         code.push(line);
       }
       continue;
+    }
+    if (line.includes("|") && lines[index + 1]?.includes("|")) {
+      const columns = cells(line);
+      const delimiters = cells(lines[index + 1]);
+      if (columns.length > 1 && columns.length === delimiters.length && delimiters.every(cell => /^:?-{3,}:?$/.test(cell))) {
+        flush();
+        const rows: string[][] = [];
+        index++;
+        while (lines[index + 1]?.includes("|")) {
+          const row = cells(lines[index + 1]);
+          if (row.length !== columns.length) break;
+          rows.push(row);
+          index++;
+        }
+        blocks.push({ kind: "table", text: "", columns, rows });
+        continue;
+      }
     }
     const heading = /^#{1,6}[ \t]+(.+)$/.exec(line);
     if (line.startsWith("```")) {
@@ -188,7 +225,7 @@ export function markdownBlocks(markdown: string): MarkdownBlock[] {
       paragraph.push(line);
     }
   }
-  if (code !== null) blocks.push({ kind: "code", text: code.join("\n") });
+  if (code !== null) blocks.push({ kind: "code", text: code.join("\n"), diagramFallback: diagram });
   flush();
   return blocks;
 }

@@ -97,7 +97,10 @@ export class KnowledgeWorkspace {
 
     await this.request(async () => {
       const available = directory ?? await this.gateway.directory(next);
-      if (next.section === "preview") return { directory: available, preview: null };
+      if (next.section === "preview") {
+        if (!available.capabilities.preview_sources.length) throw new KnowledgeError(403);
+        return { directory: available, preview: null };
+      }
       if (next.section === "imports") {
         if (!available.capabilities.import) throw new KnowledgeError(403);
         return { directory: available, importApprovals: await this.gateway.importApprovals(next) };
@@ -108,6 +111,9 @@ export class KnowledgeWorkspace {
       }
       if (next.document) {
         return { directory: available, ...await this.detail(next) };
+      }
+      if (next.section === "access" || (next.section === "collections" && !next.collection)) {
+        return { directory: available };
       }
       return { directory: available, page: await this.gateway.documents(next) };
     }, result => this.patch(result));

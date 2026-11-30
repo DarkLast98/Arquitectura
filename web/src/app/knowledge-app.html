@@ -1,57 +1,30 @@
-<a class="skip" [href]="skipTarget()" (click)="skipToContent($event)">{{ text().skip }}</a>
-<header class="knowledge-header">
-  <a class="brand" href="/">AIP<span>Architecture Intelligence Platform</span></a>
-  <a href="/">{{ text().catalog }}</a>
-  <label class="language-control">
-    {{ text().locale }}
-    <select [ngModel]="locale()" (ngModelChange)="changeLocale($event)">
-      <option value="es-CO" lang="es-CO">Español</option>
-      <option value="en-US" lang="en-US">English</option>
-    </select>
-  </label>
-  @if (state().session?.username) {
-    <button type="button" (click)="signOut()">{{ text().signout }}</button>
-  }
-</header>
-
+<aip-knowledge-shell [copy]="text()" [locale]="locale()" [session]="state().session"
+  [organization]="state().organization?.id ?? ''" [links]="navLinks()" [skipHref]="skipTarget()"
+  (skip)="skipToContent($event)" (localeChange)="changeLocale($event)"
+  (organizationChange)="selectOrganization($event)" (signOut)="signOut()">
 <main id="knowledge-main" tabindex="-1">
-  <section class="workspace">
-    <h1>Architecture Knowledge Hub</h1>
-    @if (state().session?.username) {
-      <label>
-        {{ text().organization }}
-        <select [ngModel]="state().organization?.id ?? ''" (ngModelChange)="selectOrganization($event)">
-          <option value="" disabled>{{ text().chooseOrganization }}</option>
-          @for (org of state().session?.organizations ?? []; track org.id) {
-            <option [value]="org.id">{{ org.name }}</option>
-          }
-        </select>
-      </label>
+  <div class="workspace-header">
+    @if (state().organization && selection().section !== 'home') {
+      <nav class="breadcrumb" [attr.aria-label]="text().breadcrumb">
+        <a [href]="sectionUrl('home')" aria-label="Knowledge Hub">Knowledge Hub</a>
+        <span aria-hidden="true">/</span><span>{{ sectionLabel(selection().section) }}</span>
+      </nav>
     }
-  </section>
-
-  @if (state().organization && !selection().document) {
-    <nav class="knowledge-nav" [attr.aria-label]="text().sections">
-      @for (section of navigation(); track section) {
-        <a [href]="url({section, search: '', category: '', collection: '', offset: 0})"
-           [attr.aria-current]="selection().section === section ? 'page' : null">{{ text()[section] }}</a>
-      }
-    </nav>
-  }
+    <h1>Architecture Knowledge Hub</h1>
+  </div>
 
   @if (state().error; as error) {
     <div class="message error" role="alert">
-      {{ errorMessage() }}
+      <strong>{{ errorMessage() }}</strong>
       @if (error.correlation) { <span>{{ text().reference }} {{ error.correlation }}</span> }
-      @if (state().session?.username && !state().importAttempt
-          && (error.status === 0 || error.status === 503 || state().governanceAttempt)) {
+      @if (state().session?.username && canReload()) {
         <button type="button" (click)="retry()">{{ text().retry }}</button>
       }
     </div>
   }
 
   @if (state().pending) {
-    <p role="status">{{ text().loading }}</p>
+    <p class="loading" role="status">{{ text().loading }}</p>
   }
   @if (state().governanceResult; as result) {
     <section class="panel" aria-labelledby="governance-result-title">
@@ -66,15 +39,13 @@
     <button type="button" (click)="signIn()">{{ text().signin }}</button>
   } @else if (state().document; as document) {
     <article class="panel document">
-      <a [href]="url({document: undefined, version: undefined})">{{ text()[selection().section] }}</a>
+      <a class="back-link" [href]="url({document: undefined, version: undefined})">← {{ text().backToList }}</a>
       <h2 class="document-title" [attr.lang]="document.language">{{ document.title }}</h2>
-      <dl class="provenance">
-        <div><dt>{{ text().version }}</dt><dd>{{ document.version }}</dd></div>
-        <div><dt>{{ text().revision }}</dt><dd>{{ document.revision }}</dd></div>
-        <div><dt>{{ text().language }}</dt><dd>{{ document.language }}</dd></div>
-        <div><dt>{{ text().classification }}</dt><dd>{{ text()[document.classification] }}</dd></div>
-      </dl>
-      <p>{{ status(document.status) }}</p>
+      <div class="document-identifiers">
+        <span class="badge" [attr.data-status]="document.status">{{ status(document.status) }}</span>
+        <span>{{ text()[typeOf(document)] }}</span><span>{{ text().version }} {{ document.version }}</span>
+        <span lang="en">{{ document.language }}</span><span>{{ text()[document.classification] }}</span>
+      </div>
       @if (state().governance; as controls) {
         @if (governanceActions(controls); as actions) {
           @if (actions.length) {
@@ -122,36 +93,45 @@
           }
         }
       }
-      <section [attr.aria-label]="text().provenance">
-        <h3>{{ text().provenance }}</h3>
-        <dl class="provenance">
-          <div><dt>{{ text().source }}</dt><dd>{{ document.repository }}</dd></div>
-          <div><dt>{{ text().path }}</dt><dd><code>{{ document.path }}</code></dd></div>
-          <div><dt>{{ text().commit }}</dt><dd><code>{{ document.commit }}</code></dd></div>
-          <div><dt>{{ text().hash }}</dt><dd><code>{{ document.hash }}</code></dd></div>
-        </dl>
-      </section>
-      <section class="document-content" [attr.aria-label]="text().content" [attr.lang]="document.language">
-        @for (block of blocks(); track $index) {
-          @switch (block.kind) {
-            @case ("heading") { <h3>{{ block.text }}</h3> }
-            @case ("code") { <pre><code>{{ block.text }}</code></pre> }
-            @case ("diagram") {
-              <figure class="knowledge-diagram">
-                <figcaption>{{ text().diagram }}</figcaption>
-                <ol>
-                  @for (edge of block.edges; track $index) {
-                    <li><span>{{ edge.from }}</span> <span>→</span> <span>{{ edge.to }}</span>
-                        @if (edge.label) { <small>{{ edge.label }}</small> }</li>
-                  }
-                </ol>
-                <details><summary>{{ text().diagramText }}</summary><pre><code>{{ block.text }}</code></pre></details>
-              </figure>
-            }
-            @case ("paragraph") { <p>{{ block.text }}</p> }
+      <div class="document-grid">
+        <aip-knowledge-markdown [copy]="text()" [markdown]="facts().body" [language]="document.language" [route]="url()" />
+        <aside class="evidence-panel" [attr.aria-label]="text().provenance">
+          <section [attr.aria-label]="text().provenance">
+            <h3>{{ text().provenance }}</h3>
+            <dl class="evidence-fields">
+              <div><dt>{{ text().source }}</dt><dd>{{ document.repository }}</dd></div>
+              <div><dt>{{ text().path }}</dt><dd><code>{{ document.path }}</code></dd></div>
+              <div><dt>{{ text().commit }}</dt><dd><code>{{ document.commit }}</code></dd></div>
+              <div><dt>{{ text().hash }}</dt><dd>
+                @if (hasSnapshotHash(document.hash)) { <code>{{ document.hash }}</code> }
+                @else { {{ text().hashMissing }} }
+              </dd></div>
+              <div><dt>{{ text().revision }}</dt><dd>{{ document.revision }}</dd></div>
+              <div><dt>{{ text().documentId }}</dt><dd><code>{{ document.id }}</code></dd></div>
+              <div><dt>{{ text().versionId }}</dt><dd><code>{{ document.versionId }}</code></dd></div>
+            </dl>
+            <p class="muted">{{ text().freshnessUnknown }}</p>
+          </section>
+          @if (typeOf(document) === 'decisionType') {
+            <section class="evidence-status" [attr.aria-label]="text().decisionState">
+              <h3>{{ text().decisionState }}</h3><p>{{ text().decisionUnknown }}</p>
+              <p>{{ text().editorial }} · {{ status(document.status) }}</p>
+            </section>
           }
-        }
-      </section>
+          @if (typeOf(document) === 'agentType') {
+            <section class="evidence-status" [attr.aria-label]="text().agentType">
+              <h3>{{ text().agentType }}</h3>
+              <dl class="evidence-fields">
+                <div><dt>{{ text().purpose }}</dt><dd>{{ facts().purpose ?? text().unknown }}</dd></div>
+                <div><dt>{{ text().office }}</dt><dd>{{ facts().office ?? text().unknown }}</dd></div>
+                <div><dt>{{ text().owner }}</dt><dd>{{ facts().owner ?? text().unknown }}</dd></div>
+                <div><dt>{{ text().verifiedSkills }}</dt><dd>{{ text().unverified }}</dd></div>
+                <div><dt>{{ text().agentTechnical }}</dt><dd>{{ text().unknown }}</dd></div>
+              </dl>
+            </section>
+          }
+        </aside>
+      </div>
       @if (state().versions; as versions) {
         <section class="detail-section" aria-labelledby="history-title">
           <h3 id="history-title">{{ text().history }}</h3>
@@ -162,14 +142,7 @@
               </a></li>
             }
           </ul>
-          @if (versions.offset || versions.total > versions.limit) {
-            <div class="pagination">
-              <button type="button" [disabled]="versions.offset === 0 || state().pending"
-                      (click)="history(versions.offset - versions.limit)">{{ text().previous }}</button>
-              <button type="button" [disabled]="versions.offset + versions.limit >= versions.total || versions.offset + versions.limit > 10000 || state().pending"
-                      (click)="history(versions.offset + versions.limit)">{{ text().next }}</button>
-            </div>
-          }
+          <aip-knowledge-pagination [page]="versions" [copy]="text()" [pending]="state().pending" (change)="history($event)" />
           @if (versions.items.length > 1) {
             <label>{{ text().compare }}
               <select (change)="compare($any($event.target).value)">
@@ -202,14 +175,7 @@
                 <li>{{ reference.relation_type }} · <code>{{ reference.target_id }}</code></li>
               }
             </ul>
-            @if (references.offset || references.total > references.limit) {
-              <div class="pagination">
-                <button type="button" [disabled]="references.offset === 0 || state().pending"
-                        (click)="referencePage(references.offset - references.limit)">{{ text().previous }}</button>
-                <button type="button" [disabled]="references.offset + references.limit >= references.total || references.offset + references.limit > 10000 || state().pending"
-                        (click)="referencePage(references.offset + references.limit)">{{ text().next }}</button>
-              </div>
-            }
+            <aip-knowledge-pagination [page]="references" [copy]="text()" [pending]="state().pending" (change)="referencePage($event)" />
           </section>
         }
       }
@@ -220,6 +186,7 @@
         <section class="panel">
           <h2>{{ text().preview }}</h2>
           @if (directory.capabilities.preview_sources.length) {
+            <h3 class="stage-label">{{ text().stageSource }}</h3>
             <form class="knowledge-form" (ngSubmit)="preview()">
               <div>
                 <label for="preview-source">{{ text().source }}</label>
@@ -243,6 +210,7 @@
             @if (previewForForm(); as preview) {
               <section class="detail-section" aria-labelledby="preview-digest">
                 <p role="status">{{ preview.can_execute ? text().ready : text().attention }}</p>
+                <h3>{{ text().stagePreview }}</h3>
                 <h3 id="preview-digest">{{ text().digest }}</h3>
                 <p><code>{{ preview.preview_sha256 }}</code></p>
                 <p>{{ text().commit }} <code>{{ preview.commit_sha }}</code></p>
@@ -265,6 +233,7 @@
           <section class="panel" aria-labelledby="imports-title">
             <h2 id="imports-title">{{ text().imports }}</h2>
             @if (approvals.items.length) {
+              <h3 class="stage-label">{{ text().stageApproval }}</h3>
               <label for="import-approval">{{ text().importApproval }}</label>
               <select id="import-approval" [(ngModel)]="approvalId" [disabled]="state().pending">
                 <option value="">{{ text().choose }}</option>
@@ -300,21 +269,14 @@
             } @else {
               <p role="status">{{ text().noApprovals }}</p>
             }
-            @if (approvals.offset || approvals.total > approvals.limit) {
-              <div class="pagination">
-                <button type="button" [disabled]="!approvals.offset || state().pending"
-                        (click)="page(approvals.offset - approvals.limit)">{{ text().previous }}</button>
-                <button type="button" [disabled]="approvals.offset + approvals.limit >= approvals.total || state().pending"
-                        (click)="page(approvals.offset + approvals.limit)">{{ text().next }}</button>
-              </div>
-            }
+            <aip-knowledge-pagination [page]="approvals" [copy]="text()" [pending]="state().pending" (change)="page($event)" />
             @if (state().importAttempt && !state().importRun && state().error) {
               <p>{{ text().importUncertain }}</p>
               <button type="button" (click)="lookupRun(state().importAttempt!, true)">{{ text().checkApprovalRun }}</button>
             }
             <button type="button" [disabled]="state().pending" (click)="retry()">{{ text().reloadApprovals }}</button>
             <section class="detail-section" aria-labelledby="run-lookup-title">
-              <h3 id="run-lookup-title">{{ text().lookup }}</h3>
+              <h3 id="run-lookup-title">{{ text().stageResult }}</h3>
               <form class="knowledge-form" (ngSubmit)="lookupRun()">
                 <label>{{ text().lookupBy }}
                   <select name="lookup-kind" [(ngModel)]="lookupKind">
@@ -367,32 +329,69 @@
             <button type="submit" [disabled]="state().pending || auditForm.invalid || invalidAuditRange()">{{ text().submit }}</button>
           </form>
           @if (state().audit; as result) {
-            <ul class="result-list">
-              @for (event of result.items; track event.id) {
-                <li><strong>{{ event.operation }}</strong> <time [attr.datetime]="event.occurred_at">{{ date(event.occurred_at) }}</time>
-                  <dl class="provenance">
-                    <div><dt>{{ text().actor }}</dt><dd><code>{{ event.actor_id }}</code></dd></div>
-                    <div><dt>{{ text().resource }}</dt><dd><code>{{ event.resource_id }}</code></dd></div>
-                    <div><dt>{{ text().reference }}</dt><dd><code>{{ event.correlation_id }}</code></dd></div>
-                  </dl>
-                </li>
-              }
-            </ul>
-            @if (!result.items.length) { <p role="status">{{ text().auditEmpty }}</p> }
-            @if (result.offset || result.total > result.limit) {
-              <div class="pagination">
-                <button type="button" [disabled]="result.offset === 0 || state().pending"
-                        (click)="page(result.offset - result.limit)">{{ text().previous }}</button>
-                <button type="button" [disabled]="result.offset + result.limit >= result.total || result.offset + result.limit > 10000 || state().pending"
-                        (click)="page(result.offset + result.limit)">{{ text().next }}</button>
+            @if (result.items.length) {
+              <div class="audit-table" role="region" [attr.aria-label]="text().audit" tabindex="0">
+                <table>
+                  <thead><tr><th scope="col">{{ text().activity }}</th><th scope="col">{{ text().actor }}</th>
+                    <th scope="col">{{ text().resource }}</th><th scope="col">{{ text().date }}</th><th scope="col">{{ text().reference }}</th></tr></thead>
+                  <tbody>
+                    @for (event of result.items; track event.id) {
+                      <tr><th scope="row">{{ event.operation }}</th><td><code>{{ event.actor_id }}</code></td>
+                        <td><code>{{ event.resource_id }}</code></td><td><time [attr.datetime]="event.occurred_at">{{ date(event.occurred_at) }}</time></td>
+                        <td><code>{{ event.correlation_id }}</code></td></tr>
+                    }
+                  </tbody>
+                </table>
               </div>
+            } @else {
+              <p class="empty-state" role="status">{{ text().auditEmpty }}</p>
             }
+            <aip-knowledge-pagination [page]="result" [copy]="text()" [pending]="state().pending" (change)="page($event)" />
           }
         </section>
       }
+      @case ("access") {
+        <section class="panel access-panel">
+          <h2>{{ text().access }}</h2>
+          <dl class="provenance">
+            <div><dt>{{ text().organization }}</dt><dd>{{ state().organization?.name }}</dd></div>
+            <div><dt>{{ text().accessRole }}</dt><dd>{{ text()[state().organization!.role] }}</dd></div>
+            <div><dt>{{ text().canPreview }}</dt><dd>{{ directory.capabilities.preview_sources.length ? text().accessGranted : text().accessUnavailable }}</dd></div>
+            <div><dt>{{ text().imports }}</dt><dd>{{ directory.capabilities.import ? text().accessGranted : text().accessUnavailable }}</dd></div>
+            <div><dt>{{ text().audit }}</dt><dd>{{ directory.capabilities.audit ? text().accessGranted : text().accessUnavailable }}</dd></div>
+          </dl>
+        </section>
+      }
       @default {
+        @if (selection().section === 'home') {
+          <ul class="home-grid">
+            @for (item of homeLinks(); track item.section) {
+              <li><span class="tile-icon" aria-hidden="true">{{ item.icon }}</span><h2>{{ item.title }}</h2>
+                <a [href]="sectionUrl(item.section)">{{ item.action }} <span aria-hidden="true">↗</span></a></li>
+            }
+          </ul>
+        }
+        @if (selection().section === 'collections') {
+          <section class="panel collection-panel">
+            <h2>{{ text().collections }}</h2>
+            <div class="collection-tree">
+              @for (item of directory.collections; track item.id) {
+                <a [href]="url({collection: item.id, category: '', search: '', offset: 0})"
+                  [attr.aria-current]="item.id === selection().collection ? 'page' : null">
+                  <span aria-hidden="true">▦</span> {{ item.label }}
+                </a>
+              }
+            </div>
+            @if (!directory.collections.length) { <p class="empty-state" role="status">{{ text().collectionEmpty }}</p> }
+            @else if (!selection().collection) { <p>{{ text().selectCollection }}</p> }
+          </section>
+        }
+        @if (selection().section !== 'collections' || selection().collection) {
         <section class="panel">
-          <h2>{{ text()[selection().section] }}</h2>
+          <div class="panel-heading">
+            <h2>{{ selection().section === 'home' ? text().documents : selectedCollection()?.label ?? sectionLabel(selection().section) }}</h2>
+            @if (state().page; as result) { <span class="count-label">{{ text().catalogTotal }} <strong>{{ result.total }}</strong></span> }
+          </div>
           <form class="knowledge-filters" (ngSubmit)="submit()">
             <label>{{ text().search }} <input type="search" name="search" [(ngModel)]="search" maxlength="128" /></label>
             <label>{{ text().category }}
@@ -401,7 +400,7 @@
                 @for (item of categories(); track item.id) { <option [value]="item.id">{{ item.label }}</option> }
               </select>
             </label>
-            @if (selection().section === "documents") {
+            @if (hasCollectionFilter()) {
               <label>{{ text().collection }}
                 <select name="collection" [(ngModel)]="collection">
                   <option value="">{{ text().all }}</option>
@@ -418,28 +417,35 @@
             <button type="submit" [disabled]="state().pending">{{ text().submit }}</button>
           </form>
           @if (state().page; as result) {
+            @if (result.items.length) {
             <ul class="catalog-documents">
               @for (document of result.items; track document.id) {
                 <li>
-                  <a [href]="url({document: document.id, version: undefined})" [attr.lang]="document.language">{{ document.title }}</a>
-                  <span>{{ document.version }} · {{ document.language }} · {{ status(document.status) }}</span>
+                  <span class="row-icon" aria-hidden="true">{{ typeOf(document) === 'decisionType' ? '◇' : typeOf(document) === 'agentType' ? '✳' : '▤' }}</span>
+                  <div class="row-main">
+                    <a [href]="url({document: document.id, version: undefined})" [attr.lang]="document.language">{{ document.title }}</a>
+                    <div class="row-context">{{ text()[typeOf(document)] }}
+                      @if (categoryInfo(document); as category) { <span aria-hidden="true"> · </span>{{ category.label }} }
+                      @if (selectedCollection(); as item) { <span aria-hidden="true"> · </span>{{ item.label }} }
+                    </div>
+                  </div>
+                  <div class="row-metadata"><span>{{ text().version }} {{ document.version }} · {{ document.language }}</span>
+                    <span class="muted">{{ text()[document.classification] }}</span></div>
+                  <span class="badge" [attr.data-status]="document.status">{{ status(document.status) }}</span>
                 </li>
               }
             </ul>
-            @if (!result.items.length) { <p role="status">{{ text().empty }}</p> }
-            @if (result.offset || result.total > result.limit) {
-              <div class="pagination">
-                <button type="button" [disabled]="result.offset === 0"
-                        (click)="page(result.offset - result.limit)">{{ text().previous }}</button>
-                <button type="button" [disabled]="result.offset + result.limit >= result.total || result.offset + result.limit > 10000"
-                        (click)="page(result.offset + result.limit)">{{ text().next }}</button>
-              </div>
+            } @else {
+              <p class="empty-state" role="status">{{ text().empty }}</p>
             }
+            <aip-knowledge-pagination [page]="result" [copy]="text()" [pending]="state().pending" (change)="page($event)" />
           }
         </section>
+        }
       }
     }
   } @else if (!state().error && !state().pending) {
     <p>{{ text().empty }}</p>
   }
 </main>
+</aip-knowledge-shell>
